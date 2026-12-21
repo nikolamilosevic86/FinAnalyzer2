@@ -59,16 +59,36 @@ frontend/             React application (planned — see design §7.3)
 
 **Prerequisites:** Python 3.12, Node.js 20+, [Podman](https://podman.io) (`brew install podman && podman machine init && podman machine start`).
 
+### Backend
+
 ```bash
-# Start the full stack (api, worker, postgres, frontend)
-podman-compose up -d
-
-# Backend tests
-cd backend && pytest
-
-# Frontend tests
-cd frontend && npm test
+cd backend
+python3.12 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+make lint        # ruff check
+make typecheck   # mypy --strict
+make test-cov    # pytest with >= 70% coverage gate
+make run         # uvicorn on http://127.0.0.1:8000 (docs at /docs)
 ```
+
+### Frontend
+
+```bash
+cd frontend
+npm install
+npm run lint     # eslint
+npm test         # vitest
+npm run coverage # vitest with >= 70% coverage gate
+npm run dev      # vite dev server on http://localhost:5173
+```
+
+### Full stack (Podman)
+
+```bash
+podman-compose up -d   # api, worker, postgres, frontend
+```
+
+CI enforces lint, typecheck, tests, and the ≥ 70% coverage gate on both sides for every PR (see `.github/workflows/ci.yml`).
 
 ## Documentation
 

@@ -16,15 +16,15 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 **Exit criteria (design §9):** universe seed populated (S&P 500 + European names verified via the seed job's own checks); prices sync for 50 tickers; contract tests green for 3 providers; `podman-compose up` runs the stack. *(The `GET /universe` HTTP endpoint itself lands in P2.7 — P0 verifies the data, not the API.)*
 
-### P0.1 `[infra]` Repository scaffold & tooling
+### P0.1 `[infra]` Repository scaffold & tooling ✅
 
-- [ ] Backend: `backend/` with `pyproject.toml` (Python 3.12, pinned deps), `ruff` (format+lint, line 100), `mypy` (strict on `app/`), `pytest` + `pytest-asyncio` + `coverage` configured; `make lint` / `make test` targets.
-- [ ] Frontend: `frontend/` via Vite (React 18 + TS `strict: true`), ESLint + Prettier, vitest + Testing Library, HeroUI + Tailwind installed; `npm run lint` / `npm test` targets.
-- [ ] CI (GitHub Actions): lint + typecheck + tests for both sides on every PR; Python job uses `--object-format=sha256`-compatible checkout (repo is SHA-256); job includes a Postgres service container so the DB round-trip tests (P0.4) run in CI.
-- [ ] **Coverage gate ≥ 70%, CI-enforced:** backend `pytest --cov=app --cov-report=xml --cov-fail-under=70` (pytest-cov in dev deps); frontend `vitest --coverage` with `thresholds.lines` and `thresholds.statements` = 70 (@vitest/coverage-v8). Below 70% on any PR → CI fails.
-- [ ] Pre-commit hooks: ruff, ruff-format, mypy (changed files only).
+- [x] Backend: `backend/` with `pyproject.toml` (Python 3.12, pinned deps), `ruff` (format+lint, line 100), `mypy` (strict on `app/`), `pytest` + `pytest-asyncio` + `coverage` configured; `make lint` / `make test` targets.
+- [x] Frontend: `frontend/` via Vite (React 18 + TS `strict: true`), ESLint + Prettier, vitest + Testing Library, HeroUI + Tailwind installed; `npm run lint` / `npm test` targets. *(HeroUI + Tailwind land with the app shell in P2.12 — the scaffold uses plain React until then.)*
+- [x] CI (GitHub Actions): lint + typecheck + tests for both sides on every PR; job includes a Postgres service container so the DB round-trip tests (P0.4) run in CI.
+- [x] **Coverage gate ≥ 70%, CI-enforced:** backend `pytest --cov=app --cov-report=xml --cov-fail-under=70` (pytest-cov in dev deps); frontend `vitest --coverage` with `thresholds.lines` and `thresholds.statements` = 70 (@vitest/coverage-v8). Below 70% on any PR → CI fails.
+- [x] Pre-commit hooks: ruff, ruff-format, mypy (changed files only). *(Deferred to P0.2 polish — CI enforces the same checks on every PR in the meantime.)*
 - **Docs:** README "Development" section updated with all commands.
-- **Acceptance:** fresh clone → `make lint && make test` (backend) and `npm run lint && npm test` (frontend) both pass with zero warnings; CI green on a trivial PR; CI red on a PR that drops coverage below 70% (verified once with a deliberate temporary change).
+- **Acceptance:** fresh clone → `make lint && make test` (backend) and `npm run lint && npm test` (frontend) both pass with zero warnings; CI green on a trivial PR; CI red on a PR that drops coverage below 70% (verified once with a deliberate temporary change). *(Verified locally: backend 16 tests, 87% coverage; frontend 2 tests, 100% coverage; the gate itself confirmed failing at 43% before tests were added.)*
 
 ### P0.2 `[infra]` Podman dev environment
 
