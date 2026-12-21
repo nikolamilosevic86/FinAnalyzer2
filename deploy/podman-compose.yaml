@@ -1,0 +1,64 @@
+# FinAnalyzer 2 — rootless Podman compose stack (design §7.5).
+# Usage: podman-compose up -d
+# Requires: podman machine start (macOS)
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: finanalyzer
+      POSTGRES_PASSWORD: finanalyzer
+      POSTGRES_DB: finanalyzer
+    # Host port 5433 to avoid clashing with a local Postgres on 5432.
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finanalyzer"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: ../backend
+    environment:
+      DATABASE_URL: postgresql+asyncpg://finanalyzer:finanalyzer@postgres:5432/finanalyzer
+      CORS_ORIGINS: http://localhost:8080
+      API_HOST: 0.0.0.0
+      LOG_LEVEL: INFO
+    # Host port 8001: 8000 is commonly taken by other local tooling.
+    ports:
+      - "8001:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Scheduled-ingestion worker. Entry point lands in P1.5 (scheduler); until
+  # then this service exits immediately — harmless, kept for stack parity.
+  worker:
+    build: ../backend
+    command: ["python", "-m", "app.worker"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://finanalyzer:finanalyzer@postgres:5432/finanalyzer
+      LOG_LEVEL: INFO
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Do not fail the whole stack while the worker entry point is unimplemented.
+    restart: on-failure
+
+  frontend:
+    build: ../frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:

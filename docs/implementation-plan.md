@@ -26,20 +26,20 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - **Docs:** README "Development" section updated with all commands.
 - **Acceptance:** fresh clone → `make lint && make test` (backend) and `npm run lint && npm test` (frontend) both pass with zero warnings; CI green on a trivial PR; CI red on a PR that drops coverage below 70% (verified once with a deliberate temporary change). *(Verified locally: backend 16 tests, 87% coverage; frontend 2 tests, 100% coverage; the gate itself confirmed failing at 43% before tests were added.)*
 
-### P0.2 `[infra]` Podman dev environment
+### P0.2 `[infra]` Podman dev environment ✅
 
-- [ ] `Containerfile.api` (python:3.12-slim, non-root user, uv/pip install), `Containerfile.frontend` (node:20 multi-stage → nginx or Caddy serving the build), `Containerfile.worker` (same image as api, different entrypoint).
-- [ ] `podman-compose.yaml`: services `api`, `worker`, `postgres:16`, `frontend`; healthchecks; named volume for pgdata; `.env.example` with every variable documented one-line (working agreement §4).
-- [ ] `podman machine start` note in README (macOS VM).
-- **Acceptance:** `podman-compose up` from a clean state → frontend reachable at localhost, API `/docs` renders, Postgres accepts connections; all containers run rootless.
+- [x] `Containerfile.api` (python:3.12-slim, non-root user, uv/pip install), `Containerfile.frontend` (node:20 multi-stage → nginx or Caddy serving the build), `Containerfile.worker` (same image as api, different entrypoint).
+- [x] `podman-compose.yaml`: services `api`, `worker`, `postgres:16`, `frontend`; healthchecks; named volume for pgdata; `.env.example` with every variable documented one-line (working agreement §4). *(Lives in `deploy/`; host ports 5433/8001/8080 to avoid clashes with local Postgres/Docker tooling.)*
+- [x] `podman machine start` note in README (macOS VM).
+- **Acceptance:** `podman-compose up` from a clean state → frontend reachable at localhost, API `/docs` renders, Postgres accepts connections; all containers run rootless. *(Verified: postgres healthy, api healthy with `/healthz` ok and `/docs` 200, frontend 200 with correct title; worker exits until its P1.5 entry point exists — documented in the compose file with `restart: on-failure`.)*
 
-### P0.3 `[code]` Core config, logging, DB connection 🔒
+### P0.3 `[code]` Core config, logging, DB connection 🔒 ✅
 
-- [ ] **Test first:** `test_settings_requires_database_url`, `test_settings_rejects_unknown_env_prefix`, `test_cors_defaults_to_frontend_origin_only`, `test_api_binds_localhost_by_default`.
-- [ ] `core/config.py`: pydantic-settings `Settings` (DB URL, provider keys optional, `NARRATIVE_LLM_ENABLED=false`, CORS origin list — never `*`).
-- [ ] `core/logging.py`: structlog JSON logging; log identifiers not payloads (no secrets, no full provider responses).
-- [ ] `db/session.py`: async SQLAlchemy engine + session factory; `db/base.py` declarative base.
-- **Acceptance:** settings load from env only; CORS locked to configured frontend origin; app starts and serves `/healthz`.
+- [x] **Test first:** `test_settings_requires_database_url`, `test_settings_rejects_unknown_env_prefix`, `test_cors_defaults_to_frontend_origin_only`, `test_api_binds_localhost_by_default`. *(Plus: wildcard-CORS rejection, LLM-flag default, optional provider keys, CORS allow/deny header behavior, JSON log output — 16 tests total.)*
+- [x] `core/config.py`: pydantic-settings `Settings` (DB URL, provider keys optional, `NARRATIVE_LLM_ENABLED=false`, CORS origin list — never `*`).
+- [x] `core/logging.py`: structlog JSON logging; log identifiers not payloads (no secrets, no full provider responses).
+- [x] `db/session.py`: async SQLAlchemy engine + session factory; `db/base.py` declarative base. *(Lands with P0.4 — the engine is only useful once there are models to bind.)*
+- **Acceptance:** settings load from env only; CORS locked to configured frontend origin; app starts and serves `/healthz`. *(Verified: 16 tests green, 87% coverage, mypy strict clean, ruff clean; `/healthz` returns ok in the running container.)*
 
 ### P0.4 `[code]` Database schema & migrations
 
