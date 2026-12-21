@@ -1,0 +1,381 @@
+# FinAnalyzer 2 — Implementation Plan
+
+**Version:** 1.0 · **Date:** 2026-12-22
+**Source of truth:** [`design/product-design.md`](../design/product-design.md) (v1.6)
+**Working agreement:** [`.github/copilot-instructions.md`](../.github/copilot-instructions.md) — TDD is mandatory for every task marked `[code]`; every task ships its documentation.
+
+**How to use this document:** check the box (`[x]`) when a task's acceptance criteria are met and its tests pass. Tasks are ordered by dependency within each phase; phases map to design doc §9. Task IDs (`P0.1`, `P2.3`, …) are stable — reference them in commits (`Implements P1.4: Finnhub news provider`) and PRs.
+
+**Legend:** `[code]` = production code, TDD required · `[infra]` = config/tooling · `[docs]` = documentation · `[data]` = data/model work, validated by metrics not unit tests alone · 🔒 = security-sensitive (OWASP review required per working agreement §2)
+
+---
+
+## Phase P0 — Foundations (wk 1–2)
+
+**Exit criteria (design §9):** `GET /universe` returns S&P 500 + European names; prices sync for 50 tickers; contract tests green for 3 providers; `podman-compose up` runs the stack.
+
+### P0.1 `[infra]` Repository scaffold & tooling
+
+- [ ] Backend: `backend/` with `pyproject.toml` (Python 3.12, pinned deps), `ruff` (format+lint, line 100), `mypy` (strict on `app/`), `pytest` + `pytest-asyncio` + `coverage` configured; `make lint` / `make test` targets.
+- [ ] Frontend: `frontend/` via Vite (React 18 + TS `strict: true`), ESLint + Prettier, vitest + Testing Library, HeroUI + Tailwind installed; `npm run lint` / `npm test` targets.
+- [ ] CI (GitHub Actions): lint + typecheck + tests for both sides on every PR; Python job uses `--object-format=sha256`-compatible checkout (repo is SHA-256).
+- [ ] Pre-commit hooks: ruff, ruff-format, mypy (changed files only).
+- **Docs:** README "Development" section updated with all commands.
+- **Acceptance:** fresh clone → `make lint && make test` (backend) and `npm run lint && npm test` (frontend) both pass with zero warnings; CI green on a trivial PR.
+
+### P0.2 `[infra]` Podman dev environment
+
+- [ ] `Containerfile.api` (python:3.12-slim, non-root user, uv/pip install), `Containerfile.frontend` (node:20 multi-stage → nginx or Caddy serving the build), `Containerfile.worker` (same image as api, different entrypoint).
+- [ ] `podman-compose.yaml`: services `api`, `worker`, `postgres:16`, `frontend`; healthchecks; named volume for pgdata; `.env.example` with every variable documented one-line (working agreement §4).
+- [ ] `podman machine start` note in README (macOS VM).
+- **Acceptance:** `podman-compose up` from a clean state → frontend reachable at localhost, API `/docs` renders, Postgres accepts connections; all containers run rootless.
+
+### P0.3 `[code]` Core config, logging, DB connection 🔒
+
+- [ ] **Test first:** `test_settings_requires_database_url`, `test_settings_rejects_unknown_env_prefix`, `test_cors_defaults_to_frontend_origin_only`, `test_api_binds_localhost_by_default`.
+- [ ] `core/config.py`: pydantic-settings `Settings` (DB URL, provider keys optional, `NARRATIVE_LLM_ENABLED=false`, CORS origin list — never `*`).
+- [ ] `core/logging.py`: structlog JSON logging; log identifiers not payloads (no secrets, no full provider responses).
+- [ ] `db/session.py`: async SQLAlchemy engine + session factory; `db/base.py` declarative base.
+- **Acceptance:** settings load from env only; CORS locked to configured frontend origin; app starts and serves `/healthz`.
+
+### P0.4 `[code]` Database schema & migrations
+
+- [ ] **Test first:** one migration round-trip test per table (`test_company_roundtrip`, `test_price_daily_upsert_idempotent`, …) against real Postgres (Podman compose service — no mocked DB tests, working agreement §1).
+- [ ] SQLAlchemy models for all tables in design §5.2: `company` (incl. `cik`, `currency`), `price_daily`, `fundamentals_snapshot`, `statement` (incl. `filed_at`), `analyst_data`, `news_item`, `news_sentiment`, `executive`, `insider_tx`, `earnings_calendar`, `valuation_graham`, `bond_yield`, `model_output`, `score`, `composite_score`, `portfolio`, `portfolio_holding`, `portfolio_metrics`, `refresh_log`, `provider_health`.
+- [ ] Alembic initial migration with up/down + comments; indexes on `(ticker, date)`, `news_item.hash`, `composite_score(run_id)`.
+- **Acceptance:** `alembic upgrade head` → `alembic downgrade base` → `upgrade head` clean on an empty DB; round-trip tests green against real Postgres.
+
+### P0.5 `[code]` Provider interface & rate limiter 🔒
+
+- [ ] **Test first:** `test_provider_chain_falls_back_on_failure`, `test_rate_limiter_respects_documented_limit`, `test_circuit_breaker_opens_after_n_failures`, `test_provider_error_is_typed_not_bare`.
+- [ ] `ingestion/base.py`: `DataProvider` ABC with the 8 domain methods (design §5.1) + `ProviderError`/`RateLimitError`/`NoDataError` exception hierarchy.
+- [ ] `ingestion/ratelimit.py`: async token bucket, per-provider configurable rates (yfinance ~1.5/s, Finnhub 60/min, EDGAR 10/s, FRED documented limit).
+- [ ] `ingestion/chain.py`: `ProviderChain` with priority order, per-provider health recording to `provider_health`, circuit breaker (open after 5 consecutive failures, half-open probe after cooldown).
+- **Acceptance:** chain unit tests green with fake providers; no live calls in this task.
+
+### P0.6 `[code]` EDGAR provider (universe + statements) 🔒
+
+- [ ] **Test first:** fixture-based tests with recorded EDGAR responses (`tests/ingestion/fixtures/edgar/`): `test_company_tickers_parses_cik_and_currency`, `test_companyfacts_parses_statements_with_filed_at`, `test_missing_ticker_raises_no_data`.
+- [ ] `EdgarProvider.get_universe()`: parse `company_tickers.json` + `company_tickers_exchange.json`; declared `User-Agent` header (SEC fair-access policy).
+- [ ] `EdgarProvider.get_statements()`: nightly bulk `companyfacts.zip` download + local cache + parse to `statement` rows with `filed_at`.
+- **Acceptance:** fixture tests green; one manual smoke run against live EDGAR recorded as a new fixture (never in CI).
+
+### P0.7 `[code]` Finnhub provider (news, analysts, insiders, calendar, peers) 🔒
+
+- [ ] **Test first:** recorded fixtures for `/company-news`, `/stock/recommendation`, `/stock/insider-transactions`, `/calendar/earnings`, `/stock/peers`; `test_429_raises_ratelimit_error`, `test_news_fields_schema_validated`.
+- [ ] `FinnhubProvider` implementing the US-coverage domains; token from env only.
+- **Acceptance:** fixture tests green; contract test (P0.9) passes for Finnhub.
+
+### P0.8 `[code]` yfinance provider (prices, fundamentals, EU coverage) 🔒
+
+- [ ] **Test first:** recorded fixtures for `history()`, `info`, `analyst_price_targets`, `get_news`, `growth_estimates`; **error-as-data tests**: `test_empty_frame_treated_as_no_data`, `test_error_payload_raises_provider_error` (design §5.3).
+- [ ] `YFinanceProvider`: prices (batched `yf.download`), fundamentals snapshot, statements (EU path), analyst targets, news (EU path), officers, calendar, FX pairs.
+- **Acceptance:** fixture tests green including the silent-failure modes; 50-ticker live price sync smoke test passes manually.
+
+### P0.9 `[code]` Contract-test harness (design §5.1.2)
+
+- [ ] **Test first:** `test_contract_suite_runs_all_domains`, `test_failing_provider_demoted_in_chain`, `test_golden_tickers_cover_all_sectors`.
+- [ ] `ingestion/contract.py`: golden-ticker set (10 names across sectors), schema assertions, freshness assertions, failure-mode assertions; runnable via CLI and scheduled.
+- [ ] Wire results to `provider_health` + `/admin/providers` (endpoint lands in P1.7).
+- **Acceptance:** contract suite runs for EDGAR/Finnhub/yfinance against fixtures in CI and against live APIs via explicit CLI flag only.
+
+### P0.10 `[code]` Universe seed job
+
+- [ ] **Test first:** `test_universe_seed_upserts_sp500_and_european_names`, `test_european_names_get_currency_and_index_flags`, `test_seed_is_idempotent`.
+- [ ] Job: EDGAR files (US) + Euro Stoxx 50 / DAX constituent lists (Wikipedia) → `company` rows with `currency`, `is_sp500`, index flags.
+- **Acceptance:** `GET /universe` returns S&P 500 + ~90 European names; re-running the job changes nothing (idempotent).
+
+---
+
+## Phase P1 — Data plane (wk 3–4)
+
+**Exit criteria:** ~3,100-ticker nightly sync green within the 4 h budget; freshness dashboard.
+
+### P1.1 `[code]` Price sync job + derived indicators
+
+- [ ] **Test first:** `test_price_sync_upserts_and_skips_existing`, `test_derived_indicators_match_reference_values` (golden fixture: SMA50/200, 52w range, 6m/12m momentum, annualized vol on a known series), `test_partial_failure_does_not_block_other_tickers`.
+- [ ] Job: batched download → upsert → compute derived columns; per-ticker error isolation; progress logged with rows in/out.
+- **Acceptance:** 50-ticker sync < 5 min; indicator golden tests green; job re-run is a no-op.
+
+### P1.2 `[code]` Fundamentals & statements sync
+
+- [ ] **Test first:** `test_snapshot_schema_validated_on_ingest` (untrusted-input validation, working agreement §2), `test_statements_from_edgar_bulk_win_over_api`, `test_european_tickers_route_to_yfinance_statements`, `test_missing_fields_flagged_not_dropped`.
+- [ ] Jobs: daily chunked snapshot sync (yfinance, rate-limited); nightly EDGAR bulk parse (US) with yfinance fallback for EU names (design §5.1.5).
+- **Acceptance:** 3,100-ticker snapshot sync completes within budget in a manual run; validation rejects malformed payloads with typed errors.
+
+### P1.3 `[code]` News sync + dedup pipeline
+
+- [ ] **Test first:** `test_news_dedup_by_url_hash`, `test_near_duplicate_headlines_clustered` (embedding cosine > 0.92 fixture pair), `test_hourly_incremental_only_new_items`, `test_eu_tickers_4h_cycle`.
+- [ ] Jobs: hourly US (Finnhub) / 4-hourly EU (yfinance); one-time 1-year backfill script (`scripts/backfill_news.py`); dedup before persistence (design §6.4).
+- **Acceptance:** backfill script populates ≥ 90 days for 50 sample tickers; dedup unit tests green; duplicate clusters contribute one representative.
+
+### P1.4 `[code]` Analyst, executives, calendar, FX, bond-yield syncs
+
+- [ ] **Test first:** per-domain upsert + validation tests; `test_bond_yield_series_stored_for_graham`, `test_fx_rates_daily_upsert`.
+- [ ] Jobs: Finnhub recommendations (US) + yfinance targets (all markets); insiders (Finnhub + EDGAR Form 4); officers (yfinance); earnings calendar (Finnhub); FX daily; FRED `AAA` weekly.
+- **Acceptance:** all domains populated for the golden tickers; freshness metadata correct per domain.
+
+### P1.5 `[code]` Scheduler & job queue (APScheduler + Postgres)
+
+- [ ] **Test first:** `test_job_registered_and_runnable`, `test_job_failure_recorded_in_refresh_log`, `test_concurrent_jobs_respect_rate_limits`, `test_canary_probe_opens_circuit_breaker`.
+- [ ] `core/scheduler.py`: APScheduler with Postgres job store; job registry for all syncs (design §5.3 schedule); canary probes every 15 min; `refresh_log` audit rows.
+- **Acceptance:** full nightly sequence runs end-to-end in a manual trigger; a killed job resumes without duplicates.
+
+### P1.6 `[code]` Freshness & staleness service
+
+- [ ] **Test first:** `test_staleness_thresholds_per_domain` (prices 1 trading day, news 24 h, analysts/fundamentals 7 d, statements 100 d — design §4.2), `test_double_threshold_flags_red`.
+- [ ] Service computing per-domain freshness for the UI banner + `/admin/health`.
+- **Acceptance:** thresholds unit-tested; API returns freshness map for the golden tickers.
+
+### P1.7 `[code]` Admin & health endpoints 🔒
+
+- [ ] **Test first:** `test_admin_routes_require_dependency` (shared `require_admin` no-op dependency — never inline checks), `test_health_reports_provider_status`, `test_provider_test_endpoint_triggers_contract_suite`.
+- [ ] `POST /admin/refresh?scope=…`, `GET /admin/health`, `GET /admin/providers`, `POST /admin/providers/{name}/test` (design §7.2).
+- **Acceptance:** all admin routes go through the dependency; health endpoint reflects a deliberately broken provider.
+
+---
+
+## Phase P2 — Scoring v1 (wk 5–6)
+
+**Exit criteria:** dashboard renders ranked S&P 500 with 4 pillars (Value, Quality, Graham, Analysts).
+
+### P2.1 `[code]` Normalization & aggregation engine
+
+- [ ] **Test first:** `test_percentile_normalization_matches_reference`, `test_winsorization_at_1st_99th`, `test_missing_pillar_renormalizes_weights`, `test_more_than_three_missing_is_na` (design §6.7), `test_grade_bands_a_to_e`.
+- [ ] `scoring/normalize.py`, `scoring/aggregate.py`: pure functions, no I/O; weights from config with presets (`Balanced`, `Quality-tilt`, `Value-tilt`, `Sentiment-tilt`).
+- **Acceptance:** golden-file tests pin outputs for a fixture universe; property test: output always in [0,100] for arbitrary valid inputs.
+
+### P2.2 `[code]` Value pillar (design §6.2)
+
+- [ ] **Test first:** `test_value_zscores_sector_relative`, `test_lower_is_better_inverted`, `test_financials_use_appropriate_subsets`, golden fixture with known sector medians.
+- [ ] `scoring/pillars/value.py`: sector-relative z-scores across P/E (ttm+fwd), P/B, P/S, EV/EBITDA, EV/FCF, div yield, PEG, shareholder yield.
+- **Acceptance:** golden tests green; N/A handling for negative-earnings names verified.
+
+### P2.3 `[code]` Quality pillar (design §6.3)
+
+- [ ] **Test first:** `test_piotroski_nine_criteria_each_scored` (one test per criterion — 9 tests), `test_altman_z_manufacturer_vs_nonmanufacturer`, `test_quality_blend_weights_40_20_40`.
+- [ ] `scoring/pillars/quality.py`: F-Score from statements (uses `filed_at` for point-in-time), Z-Score variants, profitability blend.
+- **Acceptance:** each F-Score criterion has an isolated test with a crafted statement fixture; EU names with missing statement fields degrade to N/A-with-reason.
+
+### P2.4 `[code]` Graham intrinsic-value pillar (design §6.6)
+
+- [ ] **Test first:** `test_graham_formula_reference_values` (hand-computed V for known EPS/g/Y), `test_growth_capped_minus5_to_15`, `test_negative_eps_is_na_with_reason`, `test_mos_mapping_monotonic` (MoS +50%→100, 0→50, −50%→0), `test_winsorized_extremes`.
+- [ ] `scoring/pillars/graham.py`: V, MoS, monotonic mapping; inputs persisted to `valuation_graham`.
+- [ ] FRED `AAA` ingestion wired as the Y input (P1.4 dependency).
+- **Acceptance:** formula matches hand calculations exactly; guardrail tests green; raw inputs stored and exposed.
+
+### P2.5 `[code]` Analyst consensus pillar (design §6.5)
+
+- [ ] **Test first:** `test_blend_weights_40_30_20_10`, `test_low_breadth_flagged_under_5_analysts`, `test_missing_targets_degrades_gracefully` (drop implied-upside, re-normalize), `test_revision_trend_from_finnhub_history`.
+- [ ] `scoring/pillars/analysts.py`.
+- **Acceptance:** degradation path unit-tested; golden fixture green.
+
+### P2.6 `[code]` Scoring run orchestration & publishing
+
+- [ ] **Test first:** `test_run_gets_unique_run_id`, `test_partial_run_not_published`, `test_published_run_writes_score_and_composite_rows`, `test_rank_change_vs_previous_run`.
+- [ ] `scoring/runner.py`: compute all available pillars → aggregate → publish atomically; ▲/▼ rank deltas vs. previous published run.
+- **Acceptance:** a run with one failing pillar publishes the rest with re-normalized weights and records the failure.
+
+### P2.7 `[code]` Ranking API + pagination 🔒
+
+- [ ] **Test first:** `test_ranking_sorted_by_score_desc`, `test_pagination_bounded_page_size_max_200`, `test_filters_sector_min_score_universe`, `test_ticker_param_validated_against_universe`, `test_etag_changes_when_run_changes`.
+- [ ] `GET /ranking` + `GET /universe` (design §7.2); server-side filtering; ETag on run_id.
+- **Acceptance:** API tests green through `httpx.AsyncClient`; p95 < 2 s on a 3,100-row fixture universe.
+
+### P2.8 `[code]` Frontend: app shell + ranked dashboard
+
+- [ ] **Test first (vitest):** `RankingTable` renders rows/sort/filters; `ScoreBadge` grade bands; `ConfidenceBadge` 6/6 vs 4/6 with missing-pillar tooltip; `RiskBandChip` labels not color-only; `HowToRead` popover shows pillar weights; row expand shows six mini-bars.
+- [ ] HeroUI theme provider (dark/light), Navbar (Dashboard · Portfolio · Compare · Watchlist), `⌘K` search, DashboardPage with virtualized table (TanStack Virtual), universe selector, freshness banner, ★ watchlist toggle, compare-selection bar, saved filter presets in URL params.
+- [ ] `useRanking` TanStack Query hook; typed API client generated from OpenAPI.
+- **Acceptance:** component tests green; manual check at 3,100 rows scrolls at 60fps; keyboard navigation works (arrow keys, Enter); "How to read this" on the Score header.
+
+---
+
+## Phase P3 — ML pillar (wk 7–8)
+
+**Exit criteria:** ML pillar live; validation report (AUC, decile spread) committed.
+
+### P3.1 `[data]` Feature builder (design §6.1)
+
+- [ ] **Test first:** `test_features_point_in_time` (statement fields lagged by `filed_at` — a feature at date t must not see data filed after t), `test_original_8_features_present_and_log_transformed`, `test_sector_relative_zscores_match_reference`, `test_graham_mos_included_as_feature`, `test_feature_matrix_versioned`.
+- [ ] `ml/features.py`: the 8 paper features + extension set (valuation z-scores, Graham MoS, profitability, growth, momentum, risk) → versioned matrix.
+- **Acceptance:** point-in-time test proves no look-ahead (the classic silent bug); feature matrix reproducible from a fixed DB snapshot.
+
+### P3.2 `[data]` Label construction & training pipeline
+
+- [ ] **Test first:** `test_label_is_10pct_over_one_year_on_adj_close`, `test_walk_forward_splits_never_leak_future`, `test_class_weights_handle_imbalance`.
+- [ ] `ml/train.py`: walk-forward expanding-window CV; RandomForest reference + LightGBM challenger; time-series-safe hyperparameter search; metrics per fold (AUC primary, accuracy/precision/recall).
+- **Acceptance:** no random k-fold anywhere (grep-able); CV report generated for a 10-year fixture dataset.
+
+### P3.3 `[data]` Model validation & registration
+
+- [ ] **Test first:** `test_registration_requires_auc_improvement_of_2pts`, `test_model_artifact_versioned_with_metadata`, `test_calibration_curve_computed`.
+- [ ] Validation report: per-fold AUC, decile spread of predicted probability, calibration; register to `models/` only if AUC ≥ incumbent + 0.02.
+- [ ] **Gate (design §2.3):** AUC ≥ 0.65 out-of-sample, else document failure and iterate features before proceeding.
+- **Acceptance:** validation report committed to `docs/`; registry contains the passing artifact with `feature_set_version`.
+
+### P3.4 `[code]` Batch inference + SHAP explanations
+
+- [ ] **Test first:** `test_inference_uses_registered_model_version`, `test_probability_in_0_1`, `test_label_bands_buy_hold_avoid`, `test_shap_top5_features_serialized`.
+- [ ] `ml/infer.py`: batch scoring during runs; `model_output` rows with version + top-5 SHAP contributions.
+- **Acceptance:** inference deterministic for a fixed model+features; outputs land in `model_output` with provenance.
+
+### P3.5 `[code]` ML pillar integration + "what the models said"
+
+- [ ] **Test first:** `test_ml_pillar_percentile_of_probability`, `test_both_models_shown_when_disagree`, `test_paper_strict_vs_extended_ablation_flag`.
+- [ ] Wire RF + GBDT outputs into scoring run and company page ModelVotes panel (both models, disagreement visible — design principle 2).
+- **Acceptance:** ranked list shows 5 pillars; company page shows both model votes with probabilities and reasons.
+
+### P3.6 `[data]` Backtest harness CLI (design §6.7)
+
+- [ ] **Test first:** `test_decile_formation_at_rebalance_dates`, `test_ic_computation_matches_reference`, `test_per_pillar_ic_including_graham`, `test_no_lookahead_in_rebalance`.
+- [ ] `scripts/backtest.py`: decile portfolios by composite score, 12-month hold, decile spread, IC, hit rate vs. benchmark, per-pillar IC.
+- **Acceptance:** harness runs on fixture data; output report committed; CLI-only (no UI — decision 6).
+
+---
+
+## Phase P4 — News NLP (wk 9–10)
+
+**Exit criteria:** ≥ 90% of news scored with document sentiment + ≥ 1 aspect; company news panel live.
+
+### P4.1 `[code]` Document sentiment service (FinBERT)
+
+- [ ] **Test first:** `test_finbert_score_in_minus1_1`, `test_label_mapping_pos_neu_neg`, `test_score_is_p_pos_minus_p_neg`, `test_model_loaded_once_singleton`.
+- [ ] `nlp/sentiment.py`: `ProsusAI/finbert`, batched inference; score = P(pos) − P(neg).
+- **Acceptance:** reference-headline fixture set scored as expected (hand-labeled 20 headlines); batch throughput measured and logged.
+
+### P4.2 `[code]` Aspect-based sentiment (ABSA)
+
+- [ ] **Test first:** `test_aspects_from_fixed_taxonomy` (9 aspects, design §6.4), `test_aspect_polarity_in_minus1_1`, `test_zero_shot_nli_hypothesis_mapping`, `test_no_aspect_returns_empty_not_error`.
+- [ ] `nlp/absa.py`: zero-shot NLI (`facebook/bart-large-mnli`) behind the `score_aspects()` interface (swap-friendly per design §8.3).
+- **Acceptance:** fixture headlines with known aspects (earnings beat, DOJ probe) score the right aspects with the right signs.
+
+### P4.3 `[code]` Sentiment scoring worker + persistence
+
+- [ ] **Test first:** `test_new_news_enqueued_and_scored`, `test_scored_rows_written_with_model_version`, `test_deduped_cluster_scored_once`, `test_worker_survives_model_load_failure`.
+- [ ] Continuous worker consuming the news queue; writes `news_sentiment` rows.
+- **Acceptance:** end-to-end: ingest 100 fixture items → ≥ 90% have doc score + ≥ 1 aspect (design §2.3 metric).
+
+### P4.4 `[code]` Company sentiment aggregation (design §6.4)
+
+- [ ] **Test first:** `test_recency_weighted_mean_half_life_14d`, `test_momentum_7d_minus_30d`, `test_litigation_negative_weighted_higher`, `test_volume_anomaly_zscore`, `test_no_news_neutral_50_with_low_coverage_flag`.
+- [ ] `nlp/aggregate.py`: pillar-4 inputs from scored news.
+- **Acceptance:** aggregation golden tests green; low-coverage flag verified.
+
+### P4.5 `[code]` Sentiment APIs
+
+- [ ] **Test first:** `test_news_endpoint_returns_sentiment_and_aspects`, `test_sentiment_series_daily_aggregates`, `test_window_param_bounded`.
+- [ ] `GET /company/{ticker}/news`, `GET /company/{ticker}/sentiment-series`.
+- **Acceptance:** API tests green; series matches manual aggregation on fixture data.
+
+### P4.6 `[code]` Frontend: news feed + sentiment chart
+
+- [ ] **Test first (vitest):** `NewsFeedItem` color+emoji+number (never color-only), aspect chips render, `SentimentTimeChart` renders line+bars with ARIA labels, empty state text.
+- [ ] News panel with color coding (🟢 > +0.15 / ⚪ / 🔴 < −0.15), aspect chips, source links (`rel="noopener noreferrer"` — external, attacker-influenceable), 30/90/365-day windows, event markers.
+- **Acceptance:** component tests green; manual accessibility check (contrast, screen-reader labels on chart).
+
+---
+
+## Phase P5 — Company dashboard (wk 11–12)
+
+**Exit criteria:** company page complete for any ticker in the universe.
+
+### P5.1 `[code]` Company profile + fundamentals APIs 🔒
+
+- [ ] **Test first:** `test_company_endpoint_validates_ticker_against_universe`, `test_fundamentals_include_sector_median_comparison`, `test_na_with_reason_for_missing_metrics`.
+- [ ] `GET /company/{ticker}` (profile, fundamentals, price meta).
+- **Acceptance:** invalid ticker → 404 with generic message (no internals leaked); sector-median deltas correct on fixture.
+
+### P5.2 `[code]` Prices, analysts, intrinsic-value, executives, peers APIs
+
+- [ ] **Test first:** per-endpoint contract tests: `test_prices_range_bounded`, `test_analysts_distribution_shape`, `test_intrinsic_value_returns_v_mos_and_inputs`, `test_executives_summary_six_month_net`, `test_peers_include_composite_scores`.
+- [ ] `GET /company/{ticker}/prices|analysts|intrinsic-value|executives|peers` (design §7.2).
+- **Acceptance:** all green; intrinsic-value endpoint returns raw inputs alongside V/MoS (explainability contract).
+
+### P5.3 `[code]` Score breakdown + analysis APIs
+
+- [ ] **Test first:** `test_breakdown_lists_all_six_pillars_with_inputs`, `test_breakdown_includes_shap_and_model_versions`, `test_analysis_short_term_catalysts_from_calendar`, `test_analysis_long_term_model_votes`.
+- [ ] `GET /company/{ticker}/score-breakdown`, `GET /company/{ticker}/analysis` (structured part; narrative lands in P6).
+- **Acceptance:** breakdown exposes every raw input per pillar (design §4.3.3); analysis tabs have structured payloads.
+
+### P5.4 `[code]` Frontend: company page sections 1–6
+
+- [ ] **Test first (vitest):** `PriceChart` renders with SMA overlays + sentiment toggle; fundamentals grid shows ▲/▼/● vs sector median; `AnalystPanel` distribution bar; `IntrinsicValuePanel` shows V, MoS band, inputs, limitations copy; `ExecutivesPanel` + insider summary; `PeerPanel` chips + mini-table.
+- [ ] Build all sections with HeroUI components; every metric gets `HowToRead` help; N/A-with-reason states everywhere (design §4.3 data-gap rules).
+- **Acceptance:** component tests green; manual pass against design §4.3 layout; all six sections render for a US and a European ticker (currency display correct per §5.1.5).
+
+### P5.5 `[code]` Frontend: score breakdown + analysis tabs
+
+- [ ] **Test first (vitest):** `ScoreBreakdown` expands per pillar with raw inputs; `ModelVotes` shows disagreement; `AnalysisTabs` switches short/long term.
+- [ ] Wire P5.3 APIs; confidence badge on page header; rank-change arrow.
+- **Acceptance:** component tests green; breakdown matches API payload exactly.
+
+### P5.6 `[code]` Watchlist + compare (F12, F17)
+
+- [ ] **Test first:** `test_watchlist_persisted_and_toggles`, `test_compare_endpoint_two_to_four_tickers`, `test_compare_rejects_five_tickers`, `test_compare_delta_vs_median`.
+- [ ] `GET /compare?tickers=…`; frontend ComparePage (metrics-as-rows, best-in-row chip, radar chart), watchlist store + `/?universe=watchlist` deep link.
+- **Acceptance:** compare of 2–4 tickers renders with deltas; 5 tickers rejected with a clear message.
+
+---
+
+## Phase P6 — Narratives, portfolio & polish (wk 13–14)
+
+**Exit criteria:** end-to-end demo incl. saved Balanced 15-stock portfolio with full explanation; usability check vs. §2.3 UX metrics; Podman compose runs the full app.
+
+### P6.1 `[code]` Rule-based narrative engine (design §7.4)
+
+- [ ] **Test first:** `test_same_input_same_output` (determinism), `test_quality_strength_template_selected`, `test_valuation_concern_template_selected`, `test_hedged_phrasing_enforced` (no "will rise"/"buy now" patterns), `test_numbers_in_output_exist_in_payload` (grounding check), golden-file tests pinning full narratives for fixture inputs.
+- [ ] `services/narrative_service.py`: template + conditional-rule library over structured data; output schema `{short_term, long_term, risks[], confidence}`.
+- **Acceptance:** golden files committed; grounding validator rejects any number not in the payload; zero external calls.
+
+### P6.2 `[code]` Optional NVIDIA NIM polish 🔒
+
+- [ ] **Test first:** `test_disabled_by_default`, `test_flag_off_returns_rule_based_text`, `test_429_falls_back_to_rule_based`, `test_schema_violation_falls_back`, `test_numbers_validated_against_payload`, `test_key_from_env_only`.
+- [ ] NIM client behind `NARRATIVE_LLM_ENABLED` (default off): rate-limited, nightly batch top-100 only, fallback on any failure; UI labels "AI-polished (NVIDIA NIM), not financial advice".
+- **Acceptance:** with flag off, zero network calls (test asserts); with flag on + mocked 429/timeout/bad-schema, rule-based text returned every time.
+
+### P6.3 `[code]` Portfolio optimizer (design §4.4)
+
+- [ ] **Test first:** `test_qp_maximizes_mu_minus_gamma_half_variance` (hand-solved 2-asset case), `test_weights_sum_to_one`, `test_weight_caps_respected`, `test_sector_cap_respected`, `test_excluded_tickers_zero_weight`, `test_min_weight_drops_and_renormalizes`, `test_infeasible_constraints_typed_error`, `test_ledoit_wolf_covariance_used`, `test_frontier_points_minvol_maxsharpe_user`, `test_risk_contributions_sum_to_total`, `test_effective_n_one_over_hhi`, `test_optimization_under_5s_for_n50`.
+- [ ] `portfolio/optimizer.py` (cvxpy/OSQP, SLSQP fallback), `portfolio/covariance.py` (Ledoit–Wolf), `portfolio/frontier.py`, `portfolio/risk.py`; μ = blend of shrunk historical + score-implied return (§4.4).
+- **Acceptance:** all constraint tests green; infeasible → typed error naming the conflicting constraints; perf test < 5 s at N=50.
+
+### P6.4 `[code]` Portfolio APIs + persistence
+
+- [ ] **Test first:** `test_optimize_returns_weights_metrics_frontier_explanation`, `test_saved_portfolio_roundtrip`, `test_params_validated_ranges` (N 5–50, caps 5–25%, sector cap 0–50%), `test_candidate_pool_too_small_blocks_with_shortfall`, `test_binding_constraints_reported`.
+- [ ] `POST /portfolio/optimize`, `GET /portfolio/{id}`, `GET /portfolio/{id}/frontier`; persist to `portfolio*` tables.
+- **Acceptance:** API tests green; saved portfolio reloads identically; edge cases (pool too small, infeasible) return actionable messages per design §4.4.
+
+### P6.5 `[code]` Frontend: portfolio wizard + results
+
+- [ ] **Test first (vitest):** wizard validates parameter ranges; results render allocation table, frontier chart (MinVol/MaxSharpe/user marked), risk-contribution chart, sector donut, correlation heatmap; "Why this portfolio" panel renders rule-based explanation; caveats block is non-dismissible; blocked state shows shortfall + relax actions.
+- [ ] `PortfolioWizard` (HeroUI Modal + Stepper), `AllocationTable`, `FrontierChart`, `RiskContributionChart`, `CorrelationHeatmap`, `SectorDonut`; save/export CSV; saved-portfolios landing state.
+- **Acceptance:** component tests green; full wizard flow completes unaided in a self-usability test (§2.3 metric); mixed US+EU portfolio shows base-currency aggregates with the FX caveat visible.
+
+### P6.6 `[code]` Compare view completion + cross-view loop
+
+- [ ] **Test first (vitest):** compare table renders all metric rows with best-in-row highlighting; radar chart of six pillars; company page "Add to portfolio candidates" and portfolio holding → company page links work.
+- [ ] Finish ComparePage; wire the design §4.6 cross-view loop.
+- **Acceptance:** the three views form one continuous loop; deep-linkable URLs verified.
+
+### P6.7 `[docs]` In-app help & onboarding (working agreement §4)
+
+- [ ] `frontend/src/content/help.ts`: "How to read this" copy for every score, chart, metric, and wizard parameter (six pillars, MoS bands, frontier, risk contribution, effective N, sentiment bands).
+- [ ] Onboarding callouts (3-step, dismissible); empty states for watchlist/news/portfolio; Help/Docs pages for Portfolio Builder, Compare, scoring pillars (plain language, glossary-linked, design §12.1).
+- **Acceptance:** 100% of scores/charts have a help affordance (§2.3 metric); copy reviewed against design principles (hedged claims, numbers first).
+
+### P6.8 `[infra]` Deployment polish + disclaimer audit
+
+- [ ] Quadlet units or `podman-compose` production profile; `.env.example` final; README deployment section.
+- [ ] Disclaimer audit: footer on every page, "not financial advice" on AI content, source attribution on data panels (design §7.5 compliance row).
+- **Acceptance:** fresh-machine `podman-compose up` → full app works; audit checklist in PR description; all P0–P6 checkboxes above ticked.
+
+---
+
+## Tracking conventions
+
+- **Commit/PR title:** `Implements P<phase>.<task>: <summary>` (e.g., `Implements P2.4: Graham intrinsic-value pillar`).
+- **Every `[code]` task:** failing test shown before implementation (working agreement §1); suite green before the box is ticked.
+- **Every 🔒 task:** OWASP notes in the PR description (working agreement §2).
+- **Definition of done per task:** tests green → lint/typecheck clean → docs updated → box ticked in this file → commit pushed.
+- **Phase gates:** do not start a phase before the previous phase's exit criteria are met and ticked.

@@ -72,6 +72,7 @@ cd frontend && npm test
 
 ## Documentation
 
+- **[docs/implementation-plan.md](docs/implementation-plan.md)** — the trackable implementation plan: phased tasks with acceptance criteria, TDD requirements, and checkboxes for progress tracking.
 - **[design/product-design.md](design/product-design.md)** — the complete product design: goals, UX specification, data architecture, ranking methodology, system architecture, ML/NLP detail, milestones, risks, and the decisions log.
 - **[.github/copilot-instructions.md](.github/copilot-instructions.md)** — the working agreement for AI-assisted development on this repo: mandatory TDD, OWASP-aligned secure coding, per-language standards, and the rule that every change ships both technical and in-app user documentation.
 

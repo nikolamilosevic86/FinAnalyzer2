@@ -8,6 +8,7 @@ v1.3 — senior design review: design principles (§3.1), app shell & navigation
 v1.2 — MPT Portfolio Builder view (§4.4, F16, G8); HeroUI mandated as the design system (§4.5, §7.3).
 v1.1 — data-source stability review with verified free-tier limits (§5.1.1–5.1.4).)*
 **Author:** Product/Engineering
+**Implementation plan:** [`docs/implementation-plan.md`](../docs/implementation-plan.md) — phased, trackable tasks derived from §9
 **Related work:** Milosevic, N. *"Equity forecast: Predicting long term stock price movement using machine learning."* arXiv:1603.00751 (2016); original FinAnalyzer (Java, GitHub: `nikolamilosevic86/FinAnalyzer`)
 
 ---
