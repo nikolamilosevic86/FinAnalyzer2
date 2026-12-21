@@ -1,7 +1,7 @@
 # FinAnalyzer 2 — Implementation Plan
 
-**Version:** 1.2 · **Date:** 2026-12-22
-*(v1.2 — added chart/visualization tasks (shared chart kit P2.9, per-chart interactivity tests) and error-handling tasks (RFC 7807 backend P2.11, frontend error infrastructure P2.10) per design §4.5.1 and §4.8.
+**Version:** 1.3 · **Date:** 2026-12-22
+*(v1.3 — final review: P0 exit criteria aligned with what P0 actually delivers (universe endpoint lands in P2.7); P2 task order fixed so the chart kit and error infrastructure (P2.9–P2.11) precede the dashboard UI (now P2.12); provider interface = 12 domain methods matching design §5.1; `/universe?tickers=` filter, `GET /portfolio` list, company-page section numbering, and the dedup embedding model aligned with design v1.8.*
 v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); drift monitoring (P3.7, design §8.2); ranked-list CSV export (F14); full-history price backfill; delisted-ticker handling; watchlist = localStorage decision; EU bond-yield baseline + currency-aware liquidity tests; Playwright smoke + accessibility pass; global error/loading states.)*
 **Source of truth:** [`design/product-design.md`](../design/product-design.md) (v1.6.1)
 **Working agreement:** [`.github/copilot-instructions.md`](../.github/copilot-instructions.md) — TDD is mandatory for every task marked `[code]`; every task ships its documentation.
@@ -14,7 +14,7 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ## Phase P0 — Foundations (wk 1–2)
 
-**Exit criteria (design §9):** `GET /universe` returns S&P 500 + European names; prices sync for 50 tickers; contract tests green for 3 providers; `podman-compose up` runs the stack.
+**Exit criteria (design §9):** universe seed populated (S&P 500 + European names verified via the seed job's own checks); prices sync for 50 tickers; contract tests green for 3 providers; `podman-compose up` runs the stack. *(The `GET /universe` HTTP endpoint itself lands in P2.7 — P0 verifies the data, not the API.)*
 
 ### P0.1 `[infra]` Repository scaffold & tooling
 
@@ -51,7 +51,7 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 ### P0.5 `[code]` Provider interface & rate limiter 🔒
 
 - [ ] **Test first:** `test_provider_chain_falls_back_on_failure`, `test_rate_limiter_respects_documented_limit`, `test_circuit_breaker_opens_after_n_failures`, `test_provider_error_is_typed_not_bare`.
-- [ ] `ingestion/base.py`: `DataProvider` ABC with the 8 domain methods (design §5.1) + `ProviderError`/`RateLimitError`/`NoDataError` exception hierarchy.
+- [ ] `ingestion/base.py`: `DataProvider` ABC with one method per data domain (12 total — design §5.1: `get_universe`, `get_prices`, `get_fundamentals`, `get_statements`, `get_analyst_data`, `get_news`, `get_officers`, `get_insider_tx`, `get_calendar`, `get_fx_rates`, `get_bond_yields`, `get_peers`) + `ProviderError`/`RateLimitError`/`NoDataError` exception hierarchy; uncovered domains raise `NoDataError` (e.g. Finnhub news for EU tickers).
 - [ ] `ingestion/ratelimit.py`: async token bucket, per-provider configurable rates (yfinance ~1.5/s, Finnhub 60/min, EDGAR 10/s, FRED documented limit).
 - [ ] `ingestion/chain.py`: `ProviderChain` with priority order, per-provider health recording to `provider_health`, circuit breaker (open after 5 consecutive failures, half-open probe after cooldown).
 - **Acceptance:** chain unit tests green with fake providers; no live calls in this task.
@@ -86,7 +86,7 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 - [ ] **Test first:** `test_universe_seed_upserts_sp500_and_european_names`, `test_european_names_get_currency_and_index_flags`, `test_seed_is_idempotent`, `test_delisted_tickers_marked_inactive` (tickers absent from the refreshed source are flagged `active = false`, never deleted — price/news history must survive).
 - [ ] Job: EDGAR files (US) + Euro Stoxx 50 / DAX constituent lists (Wikipedia) → `company` rows with `currency`, `is_sp500`, index flags.
-- **Acceptance:** `GET /universe` returns S&P 500 + ~90 European names; re-running the job changes nothing (idempotent).
+- **Acceptance:** seed-job verification query returns S&P 500 + ~90 European names with currencies and index flags set; re-running the job changes nothing (idempotent). *(The HTTP endpoint exposing this lands in P2.7.)*
 
 ---
 
@@ -109,7 +109,7 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ### P1.3 `[code]` News sync + dedup pipeline
 
-- [ ] **Test first:** `test_news_dedup_by_url_hash`, `test_near_duplicate_headlines_clustered` (embedding cosine > 0.92 fixture pair), `test_hourly_incremental_only_new_items`, `test_eu_tickers_4h_cycle`.
+- [ ] **Test first:** `test_news_dedup_by_url_hash`, `test_near_duplicate_headlines_clustered` (embedding cosine > 0.92 fixture pair, `all-MiniLM-L6-v2`), `test_hourly_incremental_only_new_items`, `test_eu_tickers_4h_cycle`.
 - [ ] Jobs: hourly US (Finnhub) / 4-hourly EU (yfinance); one-time 1-year backfill script (`scripts/backfill_news.py`); dedup before persistence (design §6.4).
 - **Acceptance:** backfill script populates ≥ 90 days for 50 sample tickers; dedup unit tests green; duplicate clusters contribute one representative.
 
@@ -183,19 +183,16 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 ### P2.7 `[code]` Ranking API + pagination 🔒
 
 - [ ] **Test first:** `test_ranking_sorted_by_score_desc`, `test_pagination_bounded_page_size_max_200`, `test_filters_sector_min_score_universe`, `test_ticker_param_validated_against_universe`, `test_etag_changes_when_run_changes`, `test_inactive_tickers_excluded_from_ranking`, `test_explicit_ticker_list_filter` (powers the watchlist universe without a backend watchlist store).
-- [ ] `GET /ranking` + `GET /universe` (design §7.2); server-side filtering; ETag on run_id.
+- [ ] `GET /ranking` + `GET /universe` (design §7.2; `universe` supports `tickers=A,B,C` explicit-list filter for the watchlist, and `index=europe`); server-side filtering; ETag on run_id.
 - **Acceptance:** API tests green through `httpx.AsyncClient`; p95 < 2 s on a 3,100-row fixture universe.
 
 ### P2.8 `[code]` Frontend: app shell + ranked dashboard
 
-- [ ] **Test first (vitest):** `RankingTable` renders rows/sort/filters; `ScoreBadge` grade bands; `ConfidenceBadge` 6/6 vs 4/6 with missing-pillar tooltip; `RiskBandChip` labels not color-only; `HowToRead` popover shows pillar weights; row expand shows six mini-bars; CSV export (F14) emits the filtered, visible columns.
-- [ ] HeroUI theme provider (dark/light), Navbar (Dashboard · Portfolio · Compare · Watchlist), `⌘K` search, DashboardPage with virtualized table (TanStack Virtual), universe selector, freshness banner, ★ watchlist toggle, compare-selection bar, saved filter presets in URL params.
-- [ ] `useRanking` TanStack Query hook; typed API client generated from OpenAPI.
-- [ ] Client-side CSV export of the current ranking view (F14) — columns match the visible table, respects active filters/sort.
-- **Acceptance:** component tests green; manual check at 3,100 rows scrolls at 60fps; keyboard navigation works (arrow keys, Enter); "How to read this" on the Score header.
+> **Superseded — see P2.12.** Renumbered so the chart kit (P2.9) and error infrastructure (P2.10–P2.11) land first. Kept here only so existing references don't break; do not start this task.
+
+- [ ] *(moved to P2.12)*
 
 ### P2.9 `[code]` Shared chart kit (design §4.5.1)
-
 - [ ] **Test first (vitest):** `ChartCard` renders title + as-of chip + `HowToRead` + ARIA label; loading skeleton shows while data pending; empty state text; error state with `[Retry]`; `DataTableFallback` exposes the underlying points as a visually-hidden table; Recharts is the only chart dependency (no ECharts import anywhere).
 - [ ] `components/charts/`: `ChartCard`, `ChartSkeleton`, `ChartErrorBoundary`, `DataTableFallback`; colors only from HeroUI theme tokens; one accent hue per data series, consistent app-wide; LTTB downsampling helper for long series (full fidelity kept in tooltips); `prefers-reduced-motion` honored.
 - **Acceptance:** kit tests green; a demo chart rendered through the kit shows all five chrome elements (title/as-of/help/skeleton/error); axe check passes on the rendered chart.
@@ -211,6 +208,16 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [ ] **Test first:** `test_errors_are_problem_json` (content-type + shape for 404/422/500/503), `test_detail_is_user_safe` (asserts no stack trace, no SQL, no provider internals in any error response), `test_error_type_maps_to_exception_class`, `test_correlation_id_set_on_every_response`, `test_correlation_id_in_structured_logs`.
 - [ ] FastAPI exception handlers mapping the typed hierarchy (`ProviderError`, `NoDataError`, `ValidationError`, `ScoringError`, …) to problem `type`s; `X-Correlation-ID` middleware wired to the structured logger.
 - **Acceptance:** every non-2xx endpoint response conforms to the §4.8 envelope; a deliberately raised `ProviderError` produces the documented `type` and a user-safe `detail`.
+
+### P2.12 `[code]` Frontend: app shell + ranked dashboard
+
+> **Build order note:** this task comes after P2.9–P2.11 deliberately — the dashboard is the first consumer of the chart kit and error infrastructure, so it gets skeletons, error cards, and `ChartCard` chrome for free instead of retrofitting them.
+
+- [ ] **Test first (vitest):** `RankingTable` renders rows/sort/filters; `ScoreBadge` grade bands; `ConfidenceBadge` 6/6 vs 4/6 with missing-pillar tooltip; `RiskBandChip` labels not color-only; `HowToRead` popover shows pillar weights; row expand shows six mini-bars; CSV export (F14) emits the filtered, visible columns.
+- [ ] HeroUI theme provider (dark/light), Navbar (Dashboard · Portfolio · Compare · Watchlist), `⌘K` search, DashboardPage with virtualized table (TanStack Virtual), universe selector, freshness banner, ★ watchlist toggle, compare-selection bar, filter presets in URL params.
+- [ ] `useRanking` TanStack Query hook; typed API client generated from OpenAPI.
+- [ ] Client-side CSV export of the current ranking view (F14) — columns match the visible table, respects active filters/sort.
+- **Acceptance:** component tests green; manual check at 3,100 rows scrolls at 60fps; keyboard navigation works (arrow keys, Enter); "How to read this" on the Score header; every panel uses the P2.10 error/skeleton components (no bespoke loading code).
 
 ---
 
@@ -329,8 +336,8 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ### P5.4 `[code]` Frontend: company page sections 1–6
 
-- [ ] **Test first (vitest):** `PriceChart` renders with SMA overlays + sentiment toggle, crosshair tooltip with date/OHLC/volume, brush zoom with reset affordance, legend toggles; fundamentals grid shows ▲/▼/● vs sector median; `AnalystPanel` distribution bar; `IntrinsicValuePanel` shows V, MoS band, inputs, limitations copy; `ExecutivesPanel` + insider summary; `PeerPanel` chips + mini-table; sentiment-overlay click filters the news feed to a day (§4.5.1 chart-driven filtering).
-- [ ] Build all sections with HeroUI components; every metric gets `HowToRead` help; N/A-with-reason states everywhere (design §4.3 data-gap rules).
+- [ ] **Test first (vitest):** `PriceChart` renders with SMA overlays + sentiment toggle, crosshair tooltip with date/OHLC/volume, brush zoom with reset affordance, legend toggles; fundamentals grid shows ▲/▼/● vs sector median; `IntrinsicValuePanel` (section 3) shows V, MoS band, inputs, limitations copy; `ScoreBreakdown` (section 4); `NewsFeedItem` + `SentimentTimeChart` (section 5); `AnalystPanel` distribution bar (section 6); `ExecutivesPanel` + insider summary (section 7); `PeerPanel` chips + mini-table + send-to-compare (section 9); sentiment-overlay click filters the news feed to a day (§4.5.1 chart-driven filtering).
+- [ ] Build all sections with HeroUI components in the design §4.3 order (1 price/fundamentals, 2 fundamentals grid, 3 Graham IV, 4 score breakdown, 5 news, 6 analysts, 7 executives, 8 analysis, 9 peers); every metric gets `HowToRead` help; N/A-with-reason states everywhere (design §4.3 data-gap rules).
 - **Acceptance:** component tests green; manual pass against design §4.3 layout; all six sections render for a US and a European ticker (currency display correct per §5.1.5).
 
 ### P5.5 `[code]` Frontend: score breakdown + analysis tabs
@@ -372,7 +379,7 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 ### P6.4 `[code]` Portfolio APIs + persistence
 
 - [ ] **Test first:** `test_optimize_returns_weights_metrics_frontier_explanation`, `test_saved_portfolio_roundtrip`, `test_params_validated_ranges` (N 5–50, caps 5–25%, sector cap 0–50%), `test_candidate_pool_too_small_blocks_with_shortfall`, `test_binding_constraints_reported`, `test_liquidity_floor_currency_aware` (EU ADV converted to USD at the daily FX rate — design §5.1.5).
-- [ ] `POST /portfolio/optimize`, `GET /portfolio/{id}`, `GET /portfolio/{id}/frontier`; persist to `portfolio*` tables.
+- [ ] `POST /portfolio/optimize`, `GET /portfolio` (saved-portfolios landing state), `GET /portfolio/{id}`, `GET /portfolio/{id}/frontier`; persist to `portfolio*` tables.
 - **Acceptance:** API tests green; saved portfolio reloads identically; edge cases (pool too small, infeasible) return actionable messages per design §4.4.
 
 ### P6.5 `[code]` Frontend: portfolio wizard + results

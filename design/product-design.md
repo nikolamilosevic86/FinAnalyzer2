@@ -1,7 +1,7 @@
 # FinAnalyzer 2 — Product Design Document
 
-**Version:** 1.7 · **Date:** 2026-12-22 · **Status:** Ready for implementation — decisions locked
-*(v1.7 — added §4.5.1 interactive charts & visualization standard (Recharts as the single chart library, per-chart interactivity requirements, data-table fallbacks) and §4.8 user-transparent error handling (error taxonomy, RFC 7807 API error envelope with correlation IDs, retry semantics, never-blank rule).*
+**Version:** 1.8 · **Date:** 2026-12-22 · **Status:** Ready for implementation — decisions locked
+*(v1.8 — final review: provider interface aligned to the 11 data domains; `/universe` gains a `tickers=` filter (watchlist) and `index=europe`; `GET /portfolio` list endpoint added; company-page section numbering unified; "Add to portfolio candidates" concretized as watchlist integration; dedup embedding model named; `/healthz` added to the API surface.*
 *(v1.6 — added Pillar 6: intrinsic value via Benjamin Graham's revised formula (V = [EPS × (8.5 + 2g) × 4.4] / Y) with margin of safety; composite re-weighted to six pillars (§6.6–6.8); FRED AAA bond yield added as a data domain; Graham margin of safety added to the ML feature set; company/compare UI updated.
 v1.5 — product decisions applied: free-tier data only; rule-based narratives with optional free NVIDIA NIM; no auth in v1; universe extended to European large caps (Euro Stoxx 50 + DAX) with currency handling (§5.1.5); 1-year news backfill; CLI-only backtests; default risk profiles; Podman deployment. §11 converted to a decisions log.
 v1.4 — final consistency pass: scheduler decision unified, routes completed, Peers added as a data domain.
@@ -162,7 +162,7 @@ These principles govern every screen; when a design decision is ambiguous, the p
 - Clicking a row navigates to the company dashboard.
 - Universe selector: `S&P 500` (default), `All US (~3,000)`, `Europe (Euro Stoxx 50 + DAX, ~90)`, `All tracked (~3,100)`, `Watchlist`.
 - Freshness banner: per-domain "as of" dates with domain-specific staleness thresholds — prices > 1 trading day, news > 24 h, analyst data > 7 days, fundamentals > 7 days, statements > 100 days (quarterly cycle) — flagged amber; > 2× threshold flagged red.
-- **Saved filter presets** (e.g., "Quality ≥ 80 & yield > 2%") stored per user and shareable via URL query params.
+- **Saved filter presets** (e.g., "Quality ≥ 80 & yield > 2") stored **in the URL query params only** (shareable/bookmarkable; v1 has no backend user store — same rationale as the localStorage watchlist, F12).
 - **Compare selection**: checkbox per row → floating action bar "Compare (2)" → opens the Compare view (F17).
 
 ### 4.3 Company Dashboard
@@ -183,31 +183,35 @@ These principles govern every screen; when a design decision is ambiguous, the p
 │                      │  D/E 0.23 · Current ratio 4.2 · FCF $60.8B            │
 │                      │  Revenue (ttm) $162B · Rev growth +62% YoY            │
 ├──────────────────────┴───────────────────────────────────────────────────────┤
-│ 3. Score breakdown (expandable)                                              │
+│ 3. Intrinsic value (Graham)                                                  │
+│    V = $96.40 · Price $178.42 · MoS −46% 🔴 OVERVALUED                       │
+│    inputs: EPS 4.67 · g capped 15% · Y (AAA) 5.2%   [How to read] [detail ▾] │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ 4. Score breakdown (expandable)                                              │
 │    ML (Milosevic RF):  P(up ≥10% in 1y) = 0.81  → 91/100                     │
 │    Value:             percentile 74 → 74/100  (P/E, P/B, P/S, EV/EBITDA…)    │
 │    Quality:           F-Score 8/9, Z-Score 6.1, ROE/ROA/margins → 88/100     │
-│    Graham IV:         V = $96.40 vs price $178.42 → MoS −46% → 12/100        │
+│    Graham IV:         MoS −46% → 12/100                                      │
 │    Sentiment:         doc avg +0.34, 7d trend ↑, aspects: Product +0.5,      │
 │                       Financials +0.6, Litigation −0.2 → 71/100              │
 │    Analysts:          consensus Buy, PT $205 (+15%), 38 analysts → 78/100    │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ 4. News & sentiment                                                          │
+│ 5. News & sentiment                                                          │
 │    [Sentiment time chart: daily avg sentiment, last 90d, volume bars]        │
 │    Date     Headline (color-coded)                    Sentiment  Aspects     │
 │    Dec 20   "Nvidia beats Q3 estimates…"   🟢 +0.72   Product +0.8, …      │
 │    Dec 18   "DOJ probes Nvidia deals…"     🔴 −0.55   Litigation −0.7, …    │
 │    Dec 15   "TSMC raises capex…"           ⚪ +0.05   Supply chain +0.1     │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ 5. Analyst ratings & targets                                                 │
+│ 6. Analyst ratings & targets                                                 │
 │    Consensus: Buy (3.9/5) · 38 analysts · Distribution: 22 Buy / 12 Hold /   │
 │    4 Sell · Target: $205 mean, $150 low, $260 high (+15% vs spot)            │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ 6. Executives                                                                │
+│ 7. Executives                                                                │
 │    Jensen Huang — CEO (since 1991) · Colette Kress — CFO · …                 │
 │    Insider activity (last 6m): 12 sells / 2 buys, net −$45M   [detail ▾]     │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ 7. Analysis                                                                  │
+│ 8. Analysis                                                                  │
 │    [Short-term (1–3 months)]  [Long-term (12 months)]  tabs                  │
 │    ── What the models said ──────────────────────────────────────────────    │
 │    • Milosevic RF classifier: BUY (P=0.81) — strong quality + momentum       │
@@ -218,6 +222,10 @@ These principles govern every screen; when a design decision is ambiguous, the p
 │    • Analyst consensus: BUY, PT +15%                                         │
 │    ── Narrative (rule-based; AI-polished if enabled) ─────────────────────    │
 │    Short-term: … Long-term: … Risks: … [Generated 2026-12-21, not advice]    │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ 9. Peers & relative standing                                                 │
+│    Peers: AMD · INTC · QCOM · AVGO …  [compare selected →]                   │
+│    NVDA 87 A ▮▮▮▮▮▮ | AMD 71 B ▮▮▮▮▮ | INTC 44 D ▮▮▮ | sector median 58 C    │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -225,16 +233,16 @@ These principles govern every screen; when a design decision is ambiguous, the p
 
 1. **Header & price**: ticker, exchange, name, sector/industry, spot price, 1D/1W/1M/1Y change, 52-week range, market cap. Price chart: 1Y daily (toggle 3M/1Y/5Y), SMA50/SMA200 overlays, optional news-sentiment overlay (secondary axis), volume.
 2. **Fundamentals**: valuation (P/E ttm, forward P/E, P/B, P/S, EV/EBITDA, PEG, dividend yield/payout), profitability (gross/operating/net margin, ROE, ROA, ROIC), growth (revenue, EPS, FCF growth YoY and 3-yr CAGR), balance sheet (D/E, current ratio, net debt/EBITDA, book value/share), cash flow (FCF, OCF, capex). Each metric shows sector-median comparison (▲/▼/●).
-3. **Score breakdown**: every pillar with raw inputs, percentile vs. universe, and the mapping to 0–100. Fully expandable; this is the explainability contract (see §6.7).
-4. **News & sentiment**: reverse-chronological feed; each item color-coded by document sentiment (🟢 > +0.15, ⚪ −0.15…+0.15, 🔴 < −0.15) with aspect chips (e.g., `Earnings +0.6`, `Litigation −0.7`); click opens source. Time chart: daily mean sentiment (line) + article count (bars), 30/90/365-day windows; optional event markers (earnings, guidance).
-5. **Analyst ratings**: consensus (Strong Buy→Sell), analyst count, rating distribution bar, mean/median/low/high 12-month target, implied upside %, target history sparkline.
-6. **Executives**: officers (name, title, age, tenure, pay if available), board chair, insider transaction summary (6-month net buys/sells by officers & >10% owners) with link-out detail.
-7. **Analysis**: two tabs.
+3. **Intrinsic value (Graham)**: intrinsic value V, margin of safety with its band label, and the inputs (EPS, growth g, bond yield Y) with a "How to read this" explanation (§6.6) — including the formula's known limitations for growth and asset-light businesses. Shown high on the page because it is a headline judgment, not a footnote.
+4. **Score breakdown**: every pillar with raw inputs, percentile vs. universe, and the mapping to 0–100. Fully expandable; this is the explainability contract (see §6.7).
+5. **News & sentiment**: reverse-chronological feed; each item color-coded by document sentiment (🟢 > +0.15, ⚪ −0.15…+0.15, 🔴 < −0.15) with aspect chips (e.g., `Earnings +0.6`, `Litigation −0.7`); click opens source. Time chart: daily mean sentiment (line) + article count (bars), 30/90/365-day windows; optional event markers (earnings, guidance).
+6. **Analyst ratings**: consensus (Strong Buy→Sell), analyst count, rating distribution bar, mean/median/low/high 12-month target, implied upside %, target history sparkline.
+7. **Executives**: officers (name, title, age, tenure, pay if available), board chair, insider transaction summary (6-month net buys/sells by officers & >10% owners) with link-out detail.
+8. **Analysis**: two tabs.
    - **Short-term (1–3 months):** momentum/trend read, upcoming catalysts (earnings date, ex-dividend), recent news sentiment momentum, analyst revision trend.
    - **Long-term (12 months):** the composite view — model votes with probabilities, pillar strengths/weaknesses, valuation vs. growth (PEG-style commentary), quality assessment, key risks, and a rule-based narrative (optional AI polish, §7.4).
    - **"What the models said"** is always visible with per-model confidence and a plain-language reason string; models may disagree, and disagreement is shown, not hidden.
-8. **Intrinsic value (Graham)**: intrinsic value V, margin of safety, and the inputs (EPS, growth g, bond yield Y) with a "How to read this" explanation (§6.6) — including the formula's known limitations for growth and asset-light businesses.
-9. **Peers & relative standing**: peer tickers (Finnhub `/stock/peers`, free) as clickable chips plus a mini-table of peers' composite scores against the sector-median line. A score of 84 means little without the sector context it was percentile-ranked against — this section makes the ranking's reference class visible.
+9. **Peers & relative standing**: peer tickers (Finnhub `/stock/peers`, free) as clickable chips plus a mini-table of peers' composite scores against the sector-median line, with a checkbox to send selected peers straight into the Compare view (§4.7). A score of 84 means little without the sector context it was percentile-ranked against — this section makes the ranking's reference class visible.
 
 **Data-gap presentation (all pages).** Any metric that cannot be computed renders as `N/A` with a reason tooltip — never a zero, dash, or fabricated neutral: `ML: N/A — listed 2024, needs ≥ 3y history` · `P/E: N/A — negative earnings` · `Sentiment: N/A — no news in window`. Newly-listed and negative-earnings companies are common in a ~3,100-name universe; silent blanks look like bugs and silent zeros corrupt rankings (design principle 7).
 
@@ -369,7 +377,7 @@ Charts are first-class analysis tools, not decoration. Every chart in the app fo
 - **Consistent page-header pattern**: H1 title + context chips (universe, as-of date) + exactly one primary action on the right — identical placement on all three pages.
 - **Breadcrumbs**: `Dashboard / NVDA` on company pages; `Dashboard / Portfolio` in the builder.
 - **Deep-linkable state**: filters, universe, portfolio parameters, and compare selection serialize to URL query params — every view is shareable and bookmarkable.
-- **Closing the loop between views**: ranked row → company page (primary path); company page → "Add to portfolio candidates"; portfolio result → click a holding → its company page. The three views form one continuous analysis loop, not three separate tools.
+- **Closing the loop between views**: ranked row → company page (primary path); company page → "★ Add to watchlist" (the watchlist doubles as the portfolio candidate list — the Portfolio Builder's universe selector includes it, §4.4); portfolio result → click a holding → its company page. The three views form one continuous analysis loop, not three separate tools.
 
 ### 4.7 Compare view (F17)
 
@@ -494,7 +502,7 @@ The universe includes ~90 European large caps (Euro Stoxx 50 + DAX 40). Per-doma
 
 **Currency handling.** Each company stores its reporting currency (USD, EUR, …). Prices, fundamentals, and per-company metrics are always shown in the reporting currency. Portfolio math (returns, covariance, optimization) runs on **local-currency returns**; portfolio-level aggregates (expected return, volatility) are displayed in the user's base currency (default USD) via daily FX rates. FX movements are not modeled, hedged, or attributed in v1 — the portfolio caveats block states this explicitly. The liquidity floor (§4.4) is currency-aware (ADV converted to USD at the daily rate).
 
-**Provider abstraction (critical requirement).** All ingestion goes through a `DataProvider` interface (`get_prices`, `get_fundamentals`, `get_statements`, `get_analyst_data`, `get_news`, `get_officers`, `get_calendar`) with named implementations (`YFinanceProvider`, `FinnhubProvider`, `EdgarProvider`, `FMPProvider`, …) and a `ProviderChain` that tries sources in priority order, records per-provider health, and falls back automatically. The original tool's hard dependency on a single Yahoo endpoint is the known failure mode this design eliminates. Rate limiting (token bucket per provider, sized to each provider's documented limit — §5.1.1), exponential backoff, and response caching are built into the chain. **No domain may have a single-source dependency**: every domain in the table above has at least one viable fallback, and the chain's per-provider health is surfaced in `/admin/health`.
+**Provider abstraction (critical requirement).** All ingestion goes through a `DataProvider` interface with one method per data domain in the table above — `get_universe`, `get_prices`, `get_fundamentals`, `get_statements`, `get_analyst_data`, `get_news`, `get_officers`, `get_insider_tx`, `get_calendar`, `get_fx_rates`, `get_bond_yields`, `get_peers` (implementations return `NoDataError` for domains they don't cover, e.g. Finnhub news for European tickers) — with named implementations (`YFinanceProvider`, `FinnhubProvider`, `EdgarProvider`, `FredProvider`, …) and a `ProviderChain` that tries sources in priority order, records per-provider health, and falls back automatically. The original tool's hard dependency on a single Yahoo endpoint is the known failure mode this design eliminates. Rate limiting (token bucket per provider, sized to each provider's documented limit — §5.1.1), exponential backoff, and response caching are built into the chain. **No domain may have a single-source dependency**: every domain in the table above has at least one viable fallback, and the chain's per-provider health is surfaced in `/admin/health`.
 
 ### 5.2 Storage
 
@@ -604,7 +612,7 @@ Cross-sectional value score from sector-relative ranks of: P/E (ttm & forward), 
   - Sentiment momentum: 7d mean − 30d mean (trend).
   - Aspect profile: per-aspect weighted means; litigation/regulatory negatives weighted higher (risk flag).
   - Volume anomaly: article-count z-score (sudden coverage spikes).
-- **Dedup before aggregation:** near-duplicate headlines (syndicated copies of the same story across outlets) are clustered (URL normalization + title hash + embedding cosine > 0.92, §8.3) and only one representative per cluster contributes to sentiment aggregates — otherwise syndication triple-counts a single event.
+- **Dedup before aggregation:** near-duplicate headlines (syndicated copies of the same story across outlets) are clustered (URL normalization + title hash + embedding cosine > 0.92 via a small sentence-embedding model, e.g. `all-MiniLM-L6-v2`, §8.3) and only one representative per cluster contributes to sentiment aggregates — otherwise syndication triple-counts a single event.
 - **Pillar score:** blend of recency-weighted sentiment (50%), momentum (25%), aspect balance (15%), volume-anomaly penalty (10%). Companies with no recent news get a neutral 50 with a "low coverage" flag rather than a fake score.
 
 ### 6.5 Pillar 5 — Analyst Consensus
@@ -744,7 +752,10 @@ backend/
 **API surface (v1, REST, `/api/v1`)**
 
 ```
-GET  /universe?index=sp500|all            → tickers + metadata
+GET  /healthz                             → liveness (no auth, no DB)
+GET  /universe?index=sp500|europe|all&tickers=A,B,C
+                                          → tickers + metadata; tickers= filters to an
+                                            explicit list (powers the watchlist universe, F12)
 GET  /ranking?universe=&sector=&min_score=&sort=&page=&page_size=
                                           → ranked rows (score, pillars, freshness)
 GET  /company/{ticker}                    → profile, fundamentals, price meta
@@ -758,6 +769,7 @@ GET  /company/{ticker}/peers              → peer tickers + their composite sco
 GET  /company/{ticker}/score-breakdown    → pillar inputs, percentiles, model outputs
 GET  /company/{ticker}/analysis           → short/long-term structured analysis + narrative
 POST /portfolio/optimize                  → params → weights, metrics, frontier, explanation payload
+GET  /portfolio                           → list of saved portfolios (landing state, §4.4)
 GET  /portfolio/{id}                      → saved portfolio + holdings + metrics
 GET  /portfolio/{id}/frontier             → efficient frontier points
 GET  /compare?tickers=A,B,C               → side-by-side metrics for 2–4 tickers (F17)
