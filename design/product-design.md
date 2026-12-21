@@ -1,6 +1,7 @@
 # FinAnalyzer 2 — Product Design Document
 
-**Version:** 1.6 · **Date:** 2026-12-22 · **Status:** Ready for implementation — decisions locked
+**Version:** 1.6.1 · **Date:** 2026-12-22 · **Status:** Ready for implementation — decisions locked
+*(v1.6.1 — test-coverage gate ≥ 70% CI-enforced added to §2.3; watchlist persistence decided as localStorage (F12); implementation plan linked: docs/implementation-plan.md.*
 *(v1.6 — added Pillar 6: intrinsic value via Benjamin Graham's revised formula (V = [EPS × (8.5 + 2g) × 4.4] / Y) with margin of safety; composite re-weighted to six pillars (§6.6–6.8); FRED AAA bond yield added as a data domain; Graham margin of safety added to the ML feature set; company/compare UI updated.
 v1.5 — product decisions applied: free-tier data only; rule-based narratives with optional free NVIDIA NIM; no auth in v1; universe extended to European large caps (Euro Stoxx 50 + DAX) with currency handling (§5.1.5); 1-year news backfill; CLI-only backtests; default risk profiles; Podman deployment. §11 converted to a decisions log.
 v1.4 — final consistency pass: scheduler decision unified, routes completed, Peers added as a data domain.
@@ -64,6 +65,7 @@ The system is a rewrite of the original FinAnalyzer desktop tool (Java/Swing, Ya
 | Time-to-first-insight (UX) | A new user reaches a company dashboard in ≤ 3 clicks / 60 s from app open |
 | Explanation coverage (UX) | 100% of scores and charts render a "How to read this" help affordance |
 | Portfolio task success (UX) | ≥ 8/10 first-time usability-test users complete the portfolio wizard unaided |
+| Test coverage | ≥ 70% line coverage on backend and frontend, CI-enforced on every PR (gate configured in implementation plan P0.1) |
 
 ---
 
@@ -118,7 +120,7 @@ These principles govern every screen; when a design decision is ambiguous, the p
 | F9 | "What the models said" panel: per-model outputs with confidence | P0 |
 | F10 | Score breakdown / explainability panel | P0 |
 | F11 | Search & filters (sector, industry, market cap, score range, name/ticker) | P0 |
-| F12 | Watchlist (persisted per user; ★ toggle in ranked list; usable as a universe in ranking and portfolio builder) | P1 |
+| F12 | Watchlist (persisted in browser localStorage — v1 has no auth/backend user store; ★ toggle in ranked list; usable as a universe in ranking and portfolio builder via the ranking API's explicit ticker-list filter) | P1 |
 | F13 | Data freshness indicators & manual "refresh" trigger | P1 |
 | F14 | Export ranked list to CSV | P2 |
 | F15 | Narrative generation — rule-based (deterministic, from structured data) by default; optional LLM enhancement via a free NVIDIA NIM endpoint behind a feature flag; disclaimer always | P1 |
