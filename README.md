@@ -17,15 +17,16 @@ FinAnalyzer 2 is a web application that ranks ~3,100 US and European listed comp
 
 ## How the ranking works
 
-The composite score aggregates **five pillars**, each explainable down to its raw inputs:
+The composite score aggregates **six pillars**, each explainable down to its raw inputs:
 
 | Pillar | Weight | Method |
 |---|---|---|
-| ML long-horizon classifier | 30% | Random Forest (modernized from [Milosevic 2016, arXiv:1603.00751](https://arxiv.org/abs/1603.00751)): predicts P(price ≥ +10% in 1y) from the paper's 8 indicators plus sector-relative valuation, quality, growth, momentum, and risk features |
-| Quality & financial health | 25% | Piotroski F-Score, Altman Z-Score, sector-relative profitability |
-| Value | 15% | Sector-relative valuation multiples (P/E, P/B, P/S, EV/EBITDA, …) |
-| News sentiment | 15% | FinBERT document sentiment + aspect-based sentiment (earnings, litigation, product, …), recency-weighted |
-| Analyst consensus | 15% | Rating distribution, price-target upside, revision trend |
+| ML long-horizon classifier | 25% | Random Forest (modernized from [Milosevic 2016, arXiv:1603.00751](https://arxiv.org/abs/1603.00751)): predicts P(price ≥ +10% in 1y) from the paper's 8 indicators plus sector-relative valuation, quality, growth, momentum, and risk features |
+| Quality & financial health | 22% | Piotroski F-Score, Altman Z-Score, sector-relative profitability |
+| Intrinsic value (Graham) | 16% | Benjamin Graham's revised formula V = [EPS × (8.5 + 2g) × 4.4] / Y with margin of safety — an absolute-valuation anchor |
+| Value | 12% | Sector-relative valuation multiples (P/E, P/B, P/S, EV/EBITDA, …) |
+| News sentiment | 13% | FinBERT document sentiment + aspect-based sentiment (earnings, litigation, product, …), recency-weighted |
+| Analyst consensus | 12% | Rating distribution, price-target upside, revision trend |
 
 Every score is decomposable in the UI ("score breakdown"), models may disagree and the disagreement is shown, and missing data renders as `N/A` with a reason — never a fabricated number.
 

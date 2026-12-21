@@ -1,7 +1,8 @@
 # FinAnalyzer 2 — Product Design Document
 
-**Version:** 1.5 · **Date:** 2026-12-21 · **Status:** Ready for implementation — decisions locked
-*(v1.5 — product decisions applied: free-tier data only; rule-based narratives with optional free NVIDIA NIM; no auth in v1; universe extended to European large caps (Euro Stoxx 50 + DAX) with currency handling (§5.1.5); 1-year news backfill; CLI-only backtests; default risk profiles; Podman deployment. §11 converted to a decisions log.
+**Version:** 1.6 · **Date:** 2026-12-22 · **Status:** Ready for implementation — decisions locked
+*(v1.6 — added Pillar 6: intrinsic value via Benjamin Graham's revised formula (V = [EPS × (8.5 + 2g) × 4.4] / Y) with margin of safety; composite re-weighted to six pillars (§6.6–6.8); FRED AAA bond yield added as a data domain; Graham margin of safety added to the ML feature set; company/compare UI updated.
+v1.5 — product decisions applied: free-tier data only; rule-based narratives with optional free NVIDIA NIM; no auth in v1; universe extended to European large caps (Euro Stoxx 50 + DAX) with currency handling (§5.1.5); 1-year news backfill; CLI-only backtests; default risk profiles; Podman deployment. §11 converted to a decisions log.
 v1.4 — final consistency pass: scheduler decision unified, routes completed, Peers added as a data domain.
 v1.3 — senior design review: design principles (§3.1), app shell & navigation (§4.6), risk/yield columns + score-confidence badges (§4.2), peers & data-gap handling (§4.3), portfolio edge cases (§4.4), Compare view (F17), UX success metrics (§2.3).
 v1.2 — MPT Portfolio Builder view (§4.4, F16, G8); HeroUI mandated as the design system (§4.5, §7.3).
@@ -15,7 +16,7 @@ v1.1 — data-source stability review with verified free-tier limits (§5.1.1–
 
 FinAnalyzer 2 is a web application that helps a long-term investor (1-year horizon) decide **which companies are worth investing in**. It ingests fundamental data, market prices, corporate news, analyst estimates, and executive information for the **S&P 500 (default view), up to ~3,000 US-listed companies, and European large caps (Euro Stoxx 50 + DAX)**, runs a set of complementary analysis methods on each company, aggregates them into a single **0–100 composite score**, and presents the results as a **ranked dashboard**.
 
-Clicking any company opens a **company dashboard** with fundamentals, price chart, executives, color-coded news with sentiment, a news-sentiment time series, analyst ratings and price targets, and a written **short-term and long-term analysis** that explains what each scoring model concluded and why.
+Clicking any company opens a **company dashboard** with fundamentals, price chart, executives, color-coded news with sentiment, a news-sentiment time series, analyst ratings and price targets, **Graham intrinsic value with margin of safety**, and a written **short-term and long-term analysis** that explains what each scoring model concluded and why.
 
 A **Portfolio Builder** (§4.4) then turns the ranked universe into an actual diversified portfolio using Modern Portfolio Theory — parameterized by stock count, risk profile and constraints — and explains every number in the result.
 
@@ -33,7 +34,7 @@ The system is a rewrite of the original FinAnalyzer desktop tool (Java/Swing, Ya
 |---|------|
 | G1 | Rank ~3,100 US and European listed companies (Nasdaq/NYSE/AMEX screen + Euro Stoxx 50 + DAX) by attractiveness as a **1-year-horizon long-term investment**. |
 | G2 | Reproduce the **arXiv:1603.00751 method** (Random Forest on 8 indicators, predicting ≥10% price growth over 1 year) as one scoring pillar, retrained on modern data. |
-| G3 | Add complementary methods: fundamental quality/value scoring (Piotroski F-Score, Altman Z-Score, factor scores), **news sentiment + aspect-based sentiment analysis (ABSA)**, analyst consensus, and a rule-based narrative analysis (optional free-LLM polish, §7.4). |
+| G3 | Add complementary methods: fundamental quality/value scoring (Piotroski F-Score, Altman Z-Score, factor scores), **absolute valuation via Benjamin Graham's revised intrinsic-value formula (margin of safety)**, **news sentiment + aspect-based sentiment analysis (ABSA)**, analyst consensus, and a rule-based narrative analysis (optional free-LLM polish, §7.4). |
 | G4 | Aggregate all methods into one transparent, explainable composite score with per-pillar drill-down. |
 | G5 | Provide a company dashboard: fundamentals, ticker/price, executives, sentiment-colored news feed, sentiment time chart, analyst ratings/targets, and short/long-term written analysis. |
 | G6 | Be resilient to data-provider outages (Yahoo Finance is explicitly unreliable) via a provider-abstraction layer and caching. |
@@ -122,6 +123,7 @@ These principles govern every screen; when a design decision is ambiguous, the p
 | F15 | Narrative generation — rule-based (deterministic, from structured data) by default; optional LLM enhancement via a free NVIDIA NIM endpoint behind a feature flag; disclaimer always | P1 |
 | F16 | Portfolio Builder: MPT optimization with parameters (stock count, risk profile, constraints), efficient frontier, risk decomposition, and grounded explanation | P1 |
 | F17 | Compare view: side-by-side fundamentals, pillar scores, risk and valuation for 2–4 tickers | P1 |
+| F18 | Intrinsic value via Benjamin Graham's revised formula (V and margin of safety) — shown on company/compare pages and included as a scoring pillar | P0 |
 
 ### 4.2 Main Dashboard (Ranked List)
 
@@ -136,24 +138,24 @@ These principles govern every screen; when a design decision is ambiguous, the p
 ├────────────────────────────────────────────────────────────────────────────┤
 │ Rank │ ★ │ Ticker │ Company     │ Sector     │ Price  │ 1Y chg │ Risk │ Yld  │ Score    │
 │      │   │        │             │            │        │        │ band │      │          │
-│  1   │ ☆ │ NVDA   │ NVIDIA Corp │ Technology │ 178.42 │ +34%   │ High │ 0.0% │ 87 A 5/5 │
-│  2   │ ★ │ MSFT   │ Microsoft   │ Technology │ 512.10 │ +18%   │ Mod  │ 0.7% │ 84 A 5/5 │
+│  1   │ ☆ │ NVDA   │ NVIDIA Corp │ Technology │ 178.42 │ +34%   │ High │ 0.0% │ 87 A 6/6 │
+│  2   │ ★ │ MSFT   │ Microsoft   │ Technology │ 512.10 │ +18%   │ Mod  │ 0.7% │ 84 A 6/6 │
 │  …                                                                        │
 ├────────────────────────────────────────────────────────────────────────────┤
 │ Row expand: mini pillar bars (ML ▮▮▮▮▮  Value ▮▮▮▮  Quality ▮▮▮▮▮          │
-│              Sentiment ▮▮▮  Analysts ▮▮▮▮)  + [Open company dashboard →]   │
+│              Sentiment ▮▮▮  Analysts ▮▮▮▮  Graham ▮▮)  + [Open dashboard →] │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
 **Behavior**
 
 - Default sort: composite score descending. Columns sortable; sticky header; virtualized rows (~3,100 rows must scroll smoothly).
-- Score cell: numeric 0–100 + letter grade (A ≥ 80, B ≥ 65, C ≥ 50, D ≥ 35, E < 35) + colored bar + **confidence badge** (`5/5` = all pillars scored; `3/5` = partial coverage — hover lists which pillars are missing and why).
+- Score cell: numeric 0–100 + letter grade (A ≥ 80, B ≥ 65, C ≥ 50, D ≥ 35, E < 35) + colored bar + **confidence badge** (`6/6` = all pillars scored; `4/6` = partial coverage — hover lists which pillars are missing and why).
 - **Risk band** column: annualized 1y volatility bucketed Low < 20% / Moderate 20–35% / High > 35%, as a chip with the exact number on hover. A ranking of "attractiveness" without visible risk invites over-concentration in volatile names — risk must be on the first screen, not buried in the company page.
 - **Dividend yield** column: sortable; investors commonly screen on it and the data is already ingested.
 - **★ watchlist toggle** in every row — one click, no page navigation.
-- **"How to read this" popover** on the Score column header: the five pillars, default weights, and grade bands in 3 sentences (design principle 1).
-- Row expansion shows the five pillar mini-bars and a one-line "top reason" (e.g., "Strong quality (F-Score 8/9) and positive news sentiment trend").
+- **"How to read this" popover** on the Score column header: the six pillars, default weights, and grade bands in 3 sentences (design principle 1).
+- Row expansion shows the six pillar mini-bars and a one-line "top reason" (e.g., "Strong quality (F-Score 8/9) and positive news sentiment trend").
 - Clicking a row navigates to the company dashboard.
 - Universe selector: `S&P 500` (default), `All US (~3,000)`, `Europe (Euro Stoxx 50 + DAX, ~90)`, `All tracked (~3,100)`, `Watchlist`.
 - Freshness banner: per-domain "as of" dates with domain-specific staleness thresholds — prices > 1 trading day, news > 24 h, analyst data > 7 days, fundamentals > 7 days, statements > 100 days (quarterly cycle) — flagged amber; > 2× threshold flagged red.
@@ -182,6 +184,7 @@ These principles govern every screen; when a design decision is ambiguous, the p
 │    ML (Milosevic RF):  P(up ≥10% in 1y) = 0.81  → 91/100                     │
 │    Value:             percentile 74 → 74/100  (P/E, P/B, P/S, EV/EBITDA…)    │
 │    Quality:           F-Score 8/9, Z-Score 6.1, ROE/ROA/margins → 88/100     │
+│    Graham IV:         V = $96.40 vs price $178.42 → MoS −46% → 12/100        │
 │    Sentiment:         doc avg +0.34, 7d trend ↑, aspects: Product +0.5,      │
 │                       Financials +0.6, Litigation −0.2 → 71/100              │
 │    Analysts:          consensus Buy, PT $205 (+15%), 38 analysts → 78/100    │
@@ -207,6 +210,7 @@ These principles govern every screen; when a design decision is ambiguous, the p
 │    • Milosevic RF classifier: BUY (P=0.81) — strong quality + momentum       │
 │    • Gradient-boosted ensemble: BUY (P=0.77)                                 │
 │    • Value model: NEUTRAL — rich valuation vs sector median                  │
+│    • Graham IV: OVERVALUED — price 85% above intrinsic value (MoS −46%)      │
 │    • Sentiment model: POSITIVE — improving trend, no litigation spike        │
 │    • Analyst consensus: BUY, PT +15%                                         │
 │    ── Narrative (rule-based; AI-polished if enabled) ─────────────────────    │
@@ -218,7 +222,7 @@ These principles govern every screen; when a design decision is ambiguous, the p
 
 1. **Header & price**: ticker, exchange, name, sector/industry, spot price, 1D/1W/1M/1Y change, 52-week range, market cap. Price chart: 1Y daily (toggle 3M/1Y/5Y), SMA50/SMA200 overlays, optional news-sentiment overlay (secondary axis), volume.
 2. **Fundamentals**: valuation (P/E ttm, forward P/E, P/B, P/S, EV/EBITDA, PEG, dividend yield/payout), profitability (gross/operating/net margin, ROE, ROA, ROIC), growth (revenue, EPS, FCF growth YoY and 3-yr CAGR), balance sheet (D/E, current ratio, net debt/EBITDA, book value/share), cash flow (FCF, OCF, capex). Each metric shows sector-median comparison (▲/▼/●).
-3. **Score breakdown**: every pillar with raw inputs, percentile vs. universe, and the mapping to 0–100. Fully expandable; this is the explainability contract (see §6.6).
+3. **Score breakdown**: every pillar with raw inputs, percentile vs. universe, and the mapping to 0–100. Fully expandable; this is the explainability contract (see §6.7).
 4. **News & sentiment**: reverse-chronological feed; each item color-coded by document sentiment (🟢 > +0.15, ⚪ −0.15…+0.15, 🔴 < −0.15) with aspect chips (e.g., `Earnings +0.6`, `Litigation −0.7`); click opens source. Time chart: daily mean sentiment (line) + article count (bars), 30/90/365-day windows; optional event markers (earnings, guidance).
 5. **Analyst ratings**: consensus (Strong Buy→Sell), analyst count, rating distribution bar, mean/median/low/high 12-month target, implied upside %, target history sparkline.
 6. **Executives**: officers (name, title, age, tenure, pay if available), board chair, insider transaction summary (6-month net buys/sells by officers & >10% owners) with link-out detail.
@@ -226,7 +230,8 @@ These principles govern every screen; when a design decision is ambiguous, the p
    - **Short-term (1–3 months):** momentum/trend read, upcoming catalysts (earnings date, ex-dividend), recent news sentiment momentum, analyst revision trend.
    - **Long-term (12 months):** the composite view — model votes with probabilities, pillar strengths/weaknesses, valuation vs. growth (PEG-style commentary), quality assessment, key risks, and a rule-based narrative (optional AI polish, §7.4).
    - **"What the models said"** is always visible with per-model confidence and a plain-language reason string; models may disagree, and disagreement is shown, not hidden.
-8. **Peers & relative standing**: peer tickers (Finnhub `/stock/peers`, free) as clickable chips plus a mini-table of peers' composite scores against the sector-median line. A score of 84 means little without the sector context it was percentile-ranked against — this section makes the ranking's reference class visible.
+8. **Intrinsic value (Graham)**: intrinsic value V, margin of safety, and the inputs (EPS, growth g, bond yield Y) with a "How to read this" explanation (§6.6) — including the formula's known limitations for growth and asset-light businesses.
+9. **Peers & relative standing**: peer tickers (Finnhub `/stock/peers`, free) as clickable chips plus a mini-table of peers' composite scores against the sector-median line. A score of 84 means little without the sector context it was percentile-ranked against — this section makes the ranking's reference class visible.
 
 **Data-gap presentation (all pages).** Any metric that cannot be computed renders as `N/A` with a reason tooltip — never a zero, dash, or fabricated neutral: `ML: N/A — listed 2024, needs ≥ 3y history` · `P/E: N/A — negative earnings` · `Sentiment: N/A — no news in window`. Newly-listed and negative-earnings companies are common in a ~3,100-name universe; silent blanks look like bugs and silent zeros corrupt rankings (design principle 7).
 
@@ -261,7 +266,7 @@ A guided view that turns the ranked universe into an actual diversified portfoli
 **Methodology**
 
 1. **Candidate pool** — tickers passing data-quality gates: ≥ 3 years of daily prices, complete composite score, liquidity floor.
-2. **Expected returns μ** — raw historical mean returns are too noisy to optimize on. v1 blends two signals: shrunk historical annualized return and a **score-implied return** (composite score mapped to forward return via the walk-forward backtest's score→return relationship, §6.6). Black-Litterman blending (market equilibrium + composite-score views) is the post-v1 upgrade path.
+2. **Expected returns μ** — raw historical mean returns are too noisy to optimize on. v1 blends two signals: shrunk historical annualized return and a **score-implied return** (composite score mapped to forward return via the walk-forward backtest's score→return relationship, §6.7). Black-Litterman blending (market equilibrium + composite-score views) is the post-v1 upgrade path.
 3. **Covariance Σ** — daily returns over 3 years with **Ledoit–Wolf shrinkage** toward a constant-correlation target; the raw sample covariance is singular/noisy at this N.
 4. **Optimization** (long-only convex QP):
 
@@ -341,10 +346,10 @@ Solved with **cvxpy** (OSQP/ECOS backend; scipy SLSQP fallback). The same run al
 
 Side-by-side comparison of 2–4 tickers, entered from the ranked list's compare-selection bar or the company page's "Compare with…" action.
 
-- **Rows are metrics, columns are tickers** (metrics read vertically, companies horizontally — the natural scan direction when comparing a handful of names): composite score + grade, five pillar scores, valuation multiples, profitability, growth, risk band, dividend yield, analyst consensus + implied upside, and 1Y price change.
+- **Rows are metrics, columns are tickers** (metrics read vertically, companies horizontally — the natural scan direction when comparing a handful of names): composite score + grade, six pillar scores, intrinsic value + margin of safety, valuation multiples, profitability, growth, risk band, dividend yield, analyst consensus + implied upside, and 1Y price change.
 - **Best-in-row highlighting**: the leading value per metric row is subtly emphasized (HeroUI `Chip`), so differences pop without reading every cell.
 - **Delta column**: each ticker's value vs. the group median, so "is 38 P/E expensive?" is answered relative to the actual comparison set, not the whole market.
-- **Normalized radar/spider chart** of the five pillars for shape-of-quality comparison (HeroUI `Card` wrapper).
+- **Normalized radar/spider chart** of the six pillars for shape-of-quality comparison (HeroUI `Card` wrapper).
 - **Shared "how to read" footer** and the same N/A-with-reason rules as the company page.
 
 ---
@@ -366,6 +371,7 @@ Sources below were verified against vendor documentation and live issue trackers
 | Executives & insiders | officers (name/title/age), insider transactions | **Finnhub** `/stock/insider-transactions` (free) + **SEC EDGAR** Form 3/4/5 | yfinance `info` (companyOfficers), `insider_transactions`, FMP | Weekly | 🟢 |
 | Earnings calendar | next earnings date, EPS/revenue estimates | **Finnhub** `/calendar/earnings` (free: 1 month history + updates) | yfinance calendar, FMP | Daily | 🟢 |
 | FX rates | daily EURUSD, GBPUSD, CHFUSD (display conversion, §5.1.5) | **yfinance** FX pairs (`EURUSD=X`, …) | — | Daily | 🟢 |
+| Bond yields | AAA corporate bond yield (Graham formula input, §6.6) | **FRED** `AAA` series (free API key, documented limits) | yfinance `^Y` indices | Weekly | 🟢 |
 | Peer groups | peer ticker lists per company (relative-standing section, §4.3.8) | **Finnhub** `/stock/peers` (free) | sector/industry grouping computed locally from `company` table | Weekly | 🟢 |
 
 **Why this split.** The most stable free sources are the ones with documented, contractual limits and no scraping surface: SEC EDGAR (10 req/s, no API key, nightly bulk ZIPs, real-time JSON APIs) and Finnhub free tier (60 calls/min, documented per-endpoint free coverage). yfinance remains the pragmatic choice for prices and quote-level fundamentals because nothing free matches its breadth, but it is an unofficial scraper of Yahoo endpoints — it breaks silently and often (see §5.1.4), so it is never the sole source for any domain.
@@ -443,6 +449,8 @@ news_sentiment(news_id FK, doc_score, doc_label, aspects_json, model_name, model
 executive(exec_id PK, ticker, name, title, age, since)
 insider_tx(tx_id PK, ticker, person, role, tx_type, shares, value, tx_date, source)
 earnings_calendar(ticker, earnings_date, eps_estimate, revenue_estimate, hour)  PK(ticker,earnings_date)
+valuation_graham(ticker, as_of, eps, growth_g, bond_yield_y, intrinsic_v, price, margin_of_safety, source)  PK(ticker,as_of)
+bond_yield(series, date, value)  PK(series,date)   -- e.g. FRED AAA
 model_output(ticker, model_name, model_version, run_at, probability, label, features_json)
 score(ticker, run_id, pillar, raw_value, normalized, weight, rank)    PK(ticker,run_id,pillar)
 composite_score(ticker, run_id, score, grade, rank, computed_at)
@@ -477,7 +485,7 @@ Idempotency: every job is upsert-based and safe to re-run; each scoring run gets
 
 ## 6. Analysis & Ranking Methodology
 
-The composite score is a weighted aggregate of **five pillars**. Each pillar is normalized to 0–100 (cross-sectional percentile within the current universe unless noted), then combined. Weights are configurable (default below) and the UI always shows the decomposition.
+The composite score is a weighted aggregate of **six pillars**. Each pillar is normalized to 0–100 (cross-sectional percentile within the current universe unless noted), then combined. Weights are configurable (default below) and the UI always shows the decomposition.
 
 ### 6.1 Pillar 1 — ML Long-Horizon Classifier (Milosevic method, modernized)
 
@@ -497,6 +505,7 @@ The composite score is a weighted aggregate of **five pillars**. Each pillar is 
 - **Label:** `y = 1` if `adj_close(t+1y) / adj_close(t) − 1 ≥ 10%`, else `0` (adjusted closes handle splits/dividends; the original used raw Yahoo quotes).
 - **Features:** the original 8 **plus** a documented extension set, because raw price/level features (price, market cap, book value) are non-stationary and sector-biased:
   - Sector-relative valuation z-scores: P/E, P/B, P/S, EV/EBITDA, PEG vs. sector median
+  - Absolute valuation: **Graham margin of safety (§6.6)** — gives the classifier an intrinsic-value anchor, not just relative cheapness
   - Profitability & quality: ROE, ROA, gross margin, FCF margin
   - Growth: revenue growth YoY, EPS growth YoY
   - Momentum: 6m and 12m total return, distance from 52w high
@@ -536,27 +545,71 @@ Cross-sectional value score from sector-relative ranks of: P/E (ttm & forward), 
 - **Data sourcing note:** rating distribution and its history come from Finnhub `/stock/recommendation` (free, stable); price targets come from yfinance `analyst_price_targets` (FMP fallback) because Finnhub's price-target endpoint is premium-only and yfinance's upgrades/downgrades feed is currently broken (§5.1.3). If yfinance targets fail, the pillar degrades gracefully: consensus + revision trend still score, implied-upside component is dropped and weights re-normalized.
 - Score = weighted blend (implied upside 40%, consensus 30%, revision trend 20%, breadth 10%), percentile-normalized. Low-breadth (<5 analysts) names flagged.
 
-### 6.6 Composite Score & Ranking
+### 6.6 Pillar 6 — Intrinsic Value (Benjamin Graham's revised formula)
+
+**Provenance.** Benjamin Graham's *revised* intrinsic-value formula (The Intelligent Investor, 1974 edition; popularized by Graham's 1962/1974 revisions and widely cited since):
 
 ```
-composite = w1·ML + w2·Value + w3·Quality + w4·Sentiment + w5·Analysts
-defaults: w = (0.30, 0.15, 0.25, 0.15, 0.15)
+V = [ EPS × (8.5 + 2g) × 4.4 ] / Y
+
+EPS  = trailing twelve-month diluted earnings per share (reporting currency)
+8.5  = Graham's base P/E for a zero-growth company
+2g   = growth premium: g = expected 7–10 year EPS growth rate (%), ×2
+4.4  = Graham's 1962 baseline yield on AAA corporate bonds (%)
+Y    = current yield on AAA corporate bonds (%)
 ```
 
-- Weights configurable in admin settings; presets: `Balanced` (default), `Quality-tilt` (w3=0.35), `Value-tilt` (w2=0.30), `Sentiment-tilt` (w4=0.25).
-- Missing pillar → re-normalize over available weights; if > 2 pillars missing, score is `N/A` and the row is greyed.
+The bond-yield term is what makes the formula *revised* rather than the original 1949 version — it deflates valuations when rates are high and inflates them when rates are low, keeping the multiple comparable across rate regimes.
+
+**Inputs (all free-tier sourced):**
+
+| Input | Source | Notes |
+|---|---|---|
+| EPS (ttm, diluted) | yfinance `info` / EDGAR XBRL | Reporting currency (§5.1.5) |
+| g (expected growth) | yfinance `growth_estimates` (analyst 5y) | Capped to [−5%, +15%] — see guardrails |
+| Y (AAA corporate bond yield) | **FRED** `AAA` series (free API key, no auth churn) | US names; European names use the same US AAA baseline (documented simplification — most EU large caps' discount context tracks global rates) |
+
+**Margin of safety (MoS):**
+
+```
+MoS = (V − price) / V
+```
+
+Displayed as a percentage with a plain-language band: **≥ +30% attractive · +10…30% fair · −10…+10% fully valued · < −10% overvalued** (bands configurable).
+
+**Guardrails (the formula is crude — the design treats it honestly):**
+
+- **g is capped to [−5%, +15%]**: the 2g term explodes for high-growth names (a 30% growth assumption doubles the multiple) and Graham himself warned against projecting fast growth far out. Analyst 5y estimates are the least-bad free source; the cap keeps the output sane.
+- **EPS ≤ 0 → pillar is N/A** with reason ("negative earnings — Graham formula undefined"); no fabricated value. This affects a large share of a ~3,100-name universe — the confidence badge (§4.2) reflects it.
+- **Financials/REITs**: EPS-based valuation is structurally misleading for banks (reserve/leverage accounting); the pillar computes but is flagged "low applicability" in the breakdown.
+- **Known limitations surfaced in the UI**: the formula ignores balance-sheet strength, cash flow, and moat; 4.4/Y assumes US-rate context; it is a screening heuristic, not a DCF. The "How to read this" popover states all of this (design principle 1).
+
+**Pillar score:** MoS mapped to 0–100 via a monotonic mapping (MoS ≥ +50% → 100; MoS = 0 → 50; MoS ≤ −50% → 0), linear in between, then cross-sectionally winsorized at the 1st/99th percentile. Raw V, price, MoS, and all inputs are stored and shown — the mapping is never the only thing visible.
+
+**Relationship to Pillar 2 (Value):** they are complementary, not redundant — Value is *relative* (cheap vs. sector peers), Graham IV is *absolute* (price vs. an intrinsic-value estimate). A stock can be the cheapest in an expensive sector (high Value, low Graham) or vice versa; showing both prevents the classic value-trap and growth-trap misreads. Their correlation is monitored in the validation harness (§6.7).
+
+### 6.7 Composite Score & Ranking
+
+```
+composite = w1·ML + w2·Value + w3·Quality + w4·Graham + w5·Sentiment + w6·Analysts
+defaults: w = (0.25, 0.12, 0.22, 0.16, 0.13, 0.12)
+```
+
+- Weights configurable in admin settings; presets: `Balanced` (default), `Quality-tilt` (w3=0.32), `Value-tilt` (w2+w4=0.38 split evenly), `Sentiment-tilt` (w5=0.22).
+- Missing pillar → re-normalize over available weights; if > 3 pillars missing, score is `N/A` and the row is greyed.
 - Grades: A ≥ 80, B ≥ 65, C ≥ 50, D ≥ 35, E < 35.
 - Rank stability: rank changes between runs surfaced with ▲/▼ arrows (needs previous published run).
-- **Validation harness (CLI):** for any weighting/model config, run the walk-forward backtest — at each rebalance date, form decile portfolios by composite score, hold 12 months, report decile spread, IC (information coefficient), hit rate vs. benchmark. This is how weights get tuned honestly (and it guards against the "aggregate of correlated signals" trap).
+- **Validation harness (CLI):** for any weighting/model config, run the walk-forward backtest — at each rebalance date, form decile portfolios by composite score, hold 12 months, report decile spread, IC (information coefficient), hit rate vs. benchmark, **and per-pillar IC including the Graham pillar** (its standalone predictive power is measured, not assumed). This is how weights get tuned honestly (and it guards against the "aggregate of correlated signals" trap).
 
-### 6.7 Why these pillars (research grounding)
+### 6.8 Why these pillars (research grounding)
 
 - **Factor investing literature:** value, quality, momentum, size, and low-volatility premia are the documented, persistent cross-sectional effects (Fama–French 3/5-factor; Jegadeesh–Titman momentum; Novy-Marx gross profitability; Blitz–van Vliet low-vol). Pillars 1–3 operationalize value/quality/momentum within a single-name ranking.
 - **Piotroski (2002):** F-Score separates winners from losers among value stocks; high-F portfolios historically outperform.
 - **Altman (1968):** Z-Score as distress risk control — a long-term ranking should down-weight bankruptcy-risky names.
 - **News/sentiment:** news volume and tone lead price for event-driven names; ABSA adds granularity (a company can have positive product news and negative regulatory news — document-level polarity alone hides this).
+- **Graham (1949/1962/1974):** the revised intrinsic-value formula (§6.6) provides an absolute-valuation anchor with an explicit margin of safety — the canonical value-investing discipline, and a deliberate counterweight to the purely relative Value pillar.
 - **Milosevic (2016):** the ML pillar is the paper's direct contribution, retained as the flagship method per product intent.
-- Known criticism (Arnott/Harvey factor-mining critique, crowding, transaction costs) is addressed by the validation harness (§6.6) and by showing raw inputs, not just scores.
+- Known criticism (Arnott/Harvey factor-mining critique, crowding, transaction costs) is addressed by the validation harness (§6.7) and by showing raw inputs, not just scores.
 
 ---
 
@@ -630,6 +683,7 @@ GET  /company/{ticker}/prices?range=1y    → OHLCV series
 GET  /company/{ticker}/news?limit=&window=→ news + sentiment + aspects
 GET  /company/{ticker}/sentiment-series?window=90d → daily sentiment aggregates
 GET  /company/{ticker}/analysts           → consensus, distribution, targets
+GET  /company/{ticker}/intrinsic-value    → Graham V, margin of safety, inputs (§6.6)
 GET  /company/{ticker}/executives         → officers + insider tx summary
 GET  /company/{ticker}/peers              → peer tickers + their composite scores
 GET  /company/{ticker}/score-breakdown    → pillar inputs, percentiles, model outputs
@@ -732,7 +786,7 @@ This keeps the product LLM-optional: shipping never depends on an external model
 |-------|-------|---------------|
 | **P0 — Foundations** (wk 1–2) | Repo scaffold (FastAPI + React), Postgres schema + migrations, provider interface + yfinance + Finnhub + EDGAR implementations, universe seed from EDGAR files + Euro Stoxx 50 / DAX lists, Podman dev environment | `GET /universe` returns S&P 500 + European names; prices sync for 50 tickers; contract tests green for 3 providers; `podman-compose up` runs the stack |
 | **P1 — Data plane** (wk 3–4) | Full ingestion jobs (prices, fundamentals, EDGAR statements, analysts, news incl. European yfinance path, executives, earnings calendar, FX rates), provider chain + fallback + canaries, refresh log | ~3,100-ticker nightly sync green within 4 h budget (§5.1.1); freshness dashboard |
-| **P2 — Scoring v1** (wk 5–6) | Value/Quality/Analyst pillars, composite aggregation, ranking API + ranked table UI | Dashboard renders ranked S&P 500 with 3 pillars |
+| **P2 — Scoring v1** (wk 5–6) | Value/Quality/Graham/Analyst pillars, composite aggregation, ranking API + ranked table UI | Dashboard renders ranked S&P 500 with 4 pillars |
 | **P3 — ML pillar** (wk 7–8) | Feature builder, walk-forward training, RF + GBDT models, batch inference, SHAP explanations | ML pillar live; validation report (AUC, decile spread) committed |
 | **P4 — News NLP** (wk 9–10) | FinBERT sentiment, ABSA, dedup, sentiment time series, news feed UI with color coding | ≥ 90% news scored with aspects; company news panel live |
 | **P5 — Company dashboard** (wk 11–12) | All company sections (fundamentals, price chart, analysts, executives, peers, score breakdown, model votes), data-gap N/A states, watchlist | Company page complete for any ticker in universe |
@@ -781,10 +835,12 @@ All previously open questions were decided on 2026-12-21. Recorded here so imple
 ### 12.1 Glossary
 
 - **ABSA** — Aspect-Based Sentiment Analysis: sentiment scored per aspect (e.g., "Litigation") within a document, not just overall.
-- **Composite score** — weighted 0–100 aggregate of the five pillars.
+- **Composite score** — weighted 0–100 aggregate of the six pillars.
+- **Graham intrinsic value (V)** — Benjamin Graham's revised formula: V = [EPS × (8.5 + 2g) × 4.4] / Y; an absolute-valuation estimate anchored to AAA bond yields.
+- **Margin of safety (MoS)** — (V − price) / V; how much cheaper the stock trades than its estimated intrinsic value. Positive = potential bargain; negative = trading above estimated intrinsic value.
 - **F-Score** — Piotroski 9-point fundamental strength score.
 - **IC** — Information coefficient: correlation between predicted scores and realized forward returns.
-- **Pillar** — one of the five scoring methods (ML, Value, Quality, Sentiment, Analysts).
+- **Pillar** — one of the six scoring methods (ML, Value, Quality, Graham IV, Sentiment, Analysts).
 - **Walk-forward CV** — time-ordered cross-validation that trains on the past and tests on the future, avoiding leakage.
 - **MPT** — Modern Portfolio Theory (Markowitz 1952): portfolio return/risk from expected returns μ and covariance Σ; diversification reduces risk not perfectly correlated.
 - **Efficient frontier** — the set of portfolios with the highest expected return for each volatility level; the Portfolio Builder plots Min-Vol, Max-Sharpe, and the user's chosen point on it.
@@ -799,17 +855,19 @@ All previously open questions were decided on 2026-12-21. Recorded here so imple
 1. Milosevic, N. (2016). *Equity forecast: Predicting long term stock price movement using machine learning.* arXiv:1603.00751. Journal of Economics Library 3(2), 288–294.
 2. Original FinAnalyzer implementation (Java): https://github.com/nikolamilosevic86/FinAnalyzer — 8-indicator Random Forest ("Buy" if ≥10% growth predicted over 1 year, ~71% reported in tool), Yahoo Finance data + RSS news (now broken).
 3. Piotroski, J. (2002). *Value Investing: The Use of Historical Financial Statement Information to Separate Winners from Losers.*
-4. Markowitz, H. (1952). *Portfolio Selection.* The Journal of Finance 7(1), 77–91 — foundation of the Portfolio Builder (§4.4).
-5. Ledoit, O. & Wolf, M. (2004). *A well-conditioned estimator for large-dimensional covariance matrices.*
-6. Altman, E. (1968). *Financial Ratios, Discriminant Analysis and the Prediction of Corporate Bankruptcy.*
-7. Fama, E. & French, K. (1993, 2015). *Common risk factors…* / *A five-factor asset pricing model.*
-8. Jegadeesh, N. & Titman, S. (1993). *Returns to Buying Winners and Selling Losers.*
-9. Novy-Marx, R. (2013). *The other side of value: The gross profitability premium.*
-10. Blitz, D. & van Vliet, P. (2007). *The Volatility Effect.*
-11. Arnott, Harvey, et al. (2019). *Alice's Adventures in Factorland* — factor-mining/crowding critique motivating our validation harness.
-12. SEC EDGAR data APIs & fair-access policy: https://www.sec.gov/os/accessing-edgar-data (10 req/s, declared User-Agent, nightly bulk `companyfacts.zip` / `submissions.zip`).
-13. Finnhub API documentation & free-tier limits: https://finnhub.io/docs/api (60 calls/min; per-endpoint free/premium coverage).
-14. yfinance documentation & issue tracker: https://ranaroussi.github.io/yfinance/ (research/personal-use license; known broken endpoints tracked in §5.1.3).
+4. Graham, B. (1949; rev. 1962/1974). *The Intelligent Investor* — revised intrinsic-value formula V = [EPS × (8.5 + 2g) × 4.4] / Y (§6.6).
+5. Markowitz, H. (1952). *Portfolio Selection.* The Journal of Finance 7(1), 77–91 — foundation of the Portfolio Builder (§4.4).
+6. Ledoit, O. & Wolf, M. (2004). *A well-conditioned estimator for large-dimensional covariance matrices.*
+7. Altman, E. (1968). *Financial Ratios, Discriminant Analysis and the Prediction of Corporate Bankruptcy.*
+8. Fama, E. & French, K. (1993, 2015). *Common risk factors…* / *A five-factor asset pricing model.*
+9. Jegadeesh, N. & Titman, S. (1993). *Returns to Buying Winners and Selling Losers.*
+10. Novy-Marx, R. (2013). *The other side of value: The gross profitability premium.*
+11. Blitz, D. & van Vliet, P. (2007). *The Volatility Effect.*
+12. Arnott, Harvey, et al. (2019). *Alice's Adventures in Factorland* — factor-mining/crowding critique motivating our validation harness.
+13. SEC EDGAR data APIs & fair-access policy: https://www.sec.gov/os/accessing-edgar-data (10 req/s, declared User-Agent, nightly bulk `companyfacts.zip` / `submissions.zip`).
+14. Finnhub API documentation & free-tier limits: https://finnhub.io/docs/api (60 calls/min; per-endpoint free/premium coverage).
+15. yfinance documentation & issue tracker: https://ranaroussi.github.io/yfinance/ (research/personal-use license; known broken endpoints tracked in §5.1.3).
+16. FRED (Federal Reserve Economic Data) API — AAA corporate bond yield series: https://fred.stlouisfed.org/docs/api/fred/ (free API key; input to the Graham pillar, §6.6).
 
 ### 12.3 Disclaimer
 
