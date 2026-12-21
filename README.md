@@ -1,0 +1,79 @@
+# FinAnalyzer 2
+
+**Making long-term investing easy — the modern rewrite of [FinAnalyzer](https://github.com/nikolamilosevic86/FinAnalyzer).**
+
+FinAnalyzer 2 is a web application that ranks ~3,100 US and European listed companies by how attractive they are as a **1-year-horizon long-term investment**, explains every score, and builds diversified portfolios with Modern Portfolio Theory.
+
+> ⚠️ **Disclaimer:** FinAnalyzer 2 is an information and research tool. It does not constitute financial advice, and no warranty is given as to accuracy or completeness. Model outputs are probabilistic, may be wrong, and historical performance does not guarantee future results. You are responsible for your own investment decisions.
+
+---
+
+## What it does
+
+- **Ranked dashboard** — S&P 500 by default, expandable to ~3,000 US names (Nasdaq/NYSE/AMEX screen) plus European large caps (Euro Stoxx 50 + DAX). Each company gets a 0–100 composite score with letter grade, risk band, and dividend yield.
+- **Company dashboard** — fundamentals vs. sector medians, price chart with sentiment overlay, color-coded news with aspect-based sentiment, sentiment time series, analyst ratings and price targets, executives and insider activity, peers, and a written short-term/long-term analysis.
+- **Portfolio Builder** — Markowitz mean-variance optimization (Ledoit–Wolf covariance, weight/sector constraints) with an efficient frontier, per-holding risk contributions, and a plain-language explanation of the result.
+- **Compare view** — side-by-side fundamentals, pillar scores, and risk for 2–4 tickers.
+
+## How the ranking works
+
+The composite score aggregates **five pillars**, each explainable down to its raw inputs:
+
+| Pillar | Weight | Method |
+|---|---|---|
+| ML long-horizon classifier | 30% | Random Forest (modernized from [Milosevic 2016, arXiv:1603.00751](https://arxiv.org/abs/1603.00751)): predicts P(price ≥ +10% in 1y) from the paper's 8 indicators plus sector-relative valuation, quality, growth, momentum, and risk features |
+| Quality & financial health | 25% | Piotroski F-Score, Altman Z-Score, sector-relative profitability |
+| Value | 15% | Sector-relative valuation multiples (P/E, P/B, P/S, EV/EBITDA, …) |
+| News sentiment | 15% | FinBERT document sentiment + aspect-based sentiment (earnings, litigation, product, …), recency-weighted |
+| Analyst consensus | 15% | Rating distribution, price-target upside, revision trend |
+
+Every score is decomposable in the UI ("score breakdown"), models may disagree and the disagreement is shown, and missing data renders as `N/A` with a reason — never a fabricated number.
+
+Narratives are **rule-based by default** (deterministic, testable, no external dependency). An optional free [NVIDIA NIM](https://build.nvidia.com) polish pass is available behind a feature flag.
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React 18 + TypeScript, Vite, **HeroUI**, TanStack Query/Virtual, Recharts |
+| Backend | Python 3.12, FastAPI, SQLAlchemy 2.0 + Alembic, Pydantic v2 |
+| ML / NLP | scikit-learn, LightGBM, SHAP, transformers (FinBERT), cvxpy |
+| Data | PostgreSQL, SEC EDGAR (XBRL bulk), Finnhub, yfinance — **free tiers only** |
+| Deployment | **Podman** (rootless containers), `podman-compose` |
+
+Data sources were verified for free-tier stability as of 2026-12-21 — see the [design document](design/product-design.md) §5.1 for the per-domain sourcing strategy, rate-limit math, and known-broken endpoints.
+
+## Repository layout
+
+```
+design/               Product design document (source of truth)
+.github/              Copilot agent instructions (TDD, security, standards, docs)
+backend/              FastAPI application (planned — see design §7.2)
+frontend/             React application (planned — see design §7.3)
+```
+
+## Getting started
+
+> The application is in the design phase; implementation follows the milestones in [design/product-design.md](design/product-design.md) §9. The steps below describe the target developer workflow.
+
+**Prerequisites:** Python 3.12, Node.js 20+, [Podman](https://podman.io) (`brew install podman && podman machine init && podman machine start`).
+
+```bash
+# Start the full stack (api, worker, postgres, frontend)
+podman-compose up -d
+
+# Backend tests
+cd backend && pytest
+
+# Frontend tests
+cd frontend && npm test
+```
+
+## Documentation
+
+- **[design/product-design.md](design/product-design.md)** — the complete product design: goals, UX specification, data architecture, ranking methodology, system architecture, ML/NLP detail, milestones, risks, and the decisions log.
+- **[.github/copilot-instructions.md](.github/copilot-instructions.md)** — the working agreement for AI-assisted development on this repo: mandatory TDD, OWASP-aligned secure coding, per-language standards, and the rule that every change ships both technical and in-app user documentation.
+
+## License
+
+[MIT](LICENSE)
