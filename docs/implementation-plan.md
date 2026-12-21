@@ -1,7 +1,8 @@
 # FinAnalyzer 2 — Implementation Plan
 
-**Version:** 1.1 · **Date:** 2026-12-22
-*(v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); drift monitoring (P3.7, design §8.2); ranked-list CSV export (F14); full-history price backfill; delisted-ticker handling; watchlist = localStorage decision; EU bond-yield baseline + currency-aware liquidity tests; Playwright smoke + accessibility pass; global error/loading states.)*
+**Version:** 1.2 · **Date:** 2026-12-22
+*(v1.2 — added chart/visualization tasks (shared chart kit P2.9, per-chart interactivity tests) and error-handling tasks (RFC 7807 backend P2.11, frontend error infrastructure P2.10) per design §4.5.1 and §4.8.
+v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); drift monitoring (P3.7, design §8.2); ranked-list CSV export (F14); full-history price backfill; delisted-ticker handling; watchlist = localStorage decision; EU bond-yield baseline + currency-aware liquidity tests; Playwright smoke + accessibility pass; global error/loading states.)*
 **Source of truth:** [`design/product-design.md`](../design/product-design.md) (v1.6.1)
 **Working agreement:** [`.github/copilot-instructions.md`](../.github/copilot-instructions.md) — TDD is mandatory for every task marked `[code]`; every task ships its documentation.
 
@@ -193,6 +194,24 @@
 - [ ] Client-side CSV export of the current ranking view (F14) — columns match the visible table, respects active filters/sort.
 - **Acceptance:** component tests green; manual check at 3,100 rows scrolls at 60fps; keyboard navigation works (arrow keys, Enter); "How to read this" on the Score header.
 
+### P2.9 `[code]` Shared chart kit (design §4.5.1)
+
+- [ ] **Test first (vitest):** `ChartCard` renders title + as-of chip + `HowToRead` + ARIA label; loading skeleton shows while data pending; empty state text; error state with `[Retry]`; `DataTableFallback` exposes the underlying points as a visually-hidden table; Recharts is the only chart dependency (no ECharts import anywhere).
+- [ ] `components/charts/`: `ChartCard`, `ChartSkeleton`, `ChartErrorBoundary`, `DataTableFallback`; colors only from HeroUI theme tokens; one accent hue per data series, consistent app-wide; LTTB downsampling helper for long series (full fidelity kept in tooltips); `prefers-reduced-motion` honored.
+- **Acceptance:** kit tests green; a demo chart rendered through the kit shows all five chrome elements (title/as-of/help/skeleton/error); axe check passes on the rendered chart.
+
+### P2.10 `[code]` Frontend error infrastructure (design §4.8)
+
+- [ ] **Test first (vitest):** typed API error class parses the RFC 7807 envelope (`type`, `title`, `detail`, `correlation_id`); `PanelErrorCard` renders message + `[Retry]` + correlation ID; route-level `ErrorBoundary` catches a throwing child and keeps the navbar; toast on mutation failure preserves wizard state; idempotent GETs auto-retry with backoff, mutations never do.
+- [ ] `components/errors/`: `ErrorState`, `PanelErrorCard`, `ToastProvider`; error copy lives in the central help-content module (same tone rules as `HowToRead`).
+- **Acceptance:** a mocked 503 renders the amber "showing last synced data" banner with a working `[Retry]`; a mocked 500 on one panel leaves sibling panels rendering; correlation ID from the mock appears in the error card.
+
+### P2.11 `[code]` RFC 7807 error contract + correlation IDs 🔒
+
+- [ ] **Test first:** `test_errors_are_problem_json` (content-type + shape for 404/422/500/503), `test_detail_is_user_safe` (asserts no stack trace, no SQL, no provider internals in any error response), `test_error_type_maps_to_exception_class`, `test_correlation_id_set_on_every_response`, `test_correlation_id_in_structured_logs`.
+- [ ] FastAPI exception handlers mapping the typed hierarchy (`ProviderError`, `NoDataError`, `ValidationError`, `ScoringError`, …) to problem `type`s; `X-Correlation-ID` middleware wired to the structured logger.
+- **Acceptance:** every non-2xx endpoint response conforms to the §4.8 envelope; a deliberately raised `ProviderError` produces the documented `type` and a user-safe `detail`.
+
 ---
 
 ## Phase P3 — ML pillar (wk 7–8)
@@ -280,7 +299,7 @@
 
 ### P4.6 `[code]` Frontend: news feed + sentiment chart
 
-- [ ] **Test first (vitest):** `NewsFeedItem` color+emoji+number (never color-only), aspect chips render, `SentimentTimeChart` renders line+bars with ARIA labels, empty state text.
+- [ ] **Test first (vitest):** `NewsFeedItem` color+emoji+number (never color-only), aspect chips render, `SentimentTimeChart` renders line+bars with ARIA labels + data-table fallback, hover tooltip (date/mean/count), click-a-day filters the news feed below with a clearable filter, empty state text.
 - [ ] News panel with color coding (🟢 > +0.15 / ⚪ / 🔴 < −0.15), aspect chips, source links (`rel="noopener noreferrer"` — external, attacker-influenceable), 30/90/365-day windows, event markers.
 - **Acceptance:** component tests green; manual accessibility check (contrast, screen-reader labels on chart).
 
@@ -310,7 +329,7 @@
 
 ### P5.4 `[code]` Frontend: company page sections 1–6
 
-- [ ] **Test first (vitest):** `PriceChart` renders with SMA overlays + sentiment toggle; fundamentals grid shows ▲/▼/● vs sector median; `AnalystPanel` distribution bar; `IntrinsicValuePanel` shows V, MoS band, inputs, limitations copy; `ExecutivesPanel` + insider summary; `PeerPanel` chips + mini-table.
+- [ ] **Test first (vitest):** `PriceChart` renders with SMA overlays + sentiment toggle, crosshair tooltip with date/OHLC/volume, brush zoom with reset affordance, legend toggles; fundamentals grid shows ▲/▼/● vs sector median; `AnalystPanel` distribution bar; `IntrinsicValuePanel` shows V, MoS band, inputs, limitations copy; `ExecutivesPanel` + insider summary; `PeerPanel` chips + mini-table; sentiment-overlay click filters the news feed to a day (§4.5.1 chart-driven filtering).
 - [ ] Build all sections with HeroUI components; every metric gets `HowToRead` help; N/A-with-reason states everywhere (design §4.3 data-gap rules).
 - **Acceptance:** component tests green; manual pass against design §4.3 layout; all six sections render for a US and a European ticker (currency display correct per §5.1.5).
 
@@ -358,7 +377,7 @@
 
 ### P6.5 `[code]` Frontend: portfolio wizard + results
 
-- [ ] **Test first (vitest):** wizard validates parameter ranges; results render allocation table, frontier chart (MinVol/MaxSharpe/user marked), risk-contribution chart, sector donut, correlation heatmap; "Why this portfolio" panel renders rule-based explanation; caveats block is non-dismissible; blocked state shows shortfall + relax actions.
+- [ ] **Test first (vitest):** wizard validates parameter ranges; results render allocation table, frontier chart (MinVol/MaxSharpe/user markers, hover shows top-5 holdings tooltip, click a reference marker shows side-by-side allocation), risk-contribution chart (sorted bars, click navigates to company page), sector donut (click filters allocation table), correlation heatmap (hover pair + coefficient, click highlights both rows); "Why this portfolio" panel renders rule-based explanation; caveats block is non-dismissible; blocked state shows shortfall + relax actions; every chart wrapped in `ChartCard` with data-table fallback.
 - [ ] `PortfolioWizard` (HeroUI Modal + Stepper), `AllocationTable`, `FrontierChart`, `RiskContributionChart`, `CorrelationHeatmap`, `SectorDonut`; save/export CSV; saved-portfolios landing state.
 - **Acceptance:** component tests green; full wizard flow completes unaided in a self-usability test (§2.3 metric); mixed US+EU portfolio shows base-currency aggregates with the FX caveat visible.
 
@@ -371,7 +390,7 @@
 ### P6.7 `[docs]` In-app help & onboarding (working agreement §4)
 
 - [ ] `frontend/src/content/help.ts`: "How to read this" copy for every score, chart, metric, and wizard parameter (six pillars, MoS bands, frontier, risk contribution, effective N, sentiment bands).
-- [ ] Onboarding callouts (3-step, dismissible); empty states for watchlist/news/portfolio; global error boundary + per-panel loading skeletons and error states with retry (design §4.4); Help/Docs pages for Portfolio Builder, Compare, scoring pillars (plain language, glossary-linked, design §12.1).
+- [ ] Onboarding callouts (3-step, dismissible); empty states for watchlist/news/portfolio; Help/Docs pages for Portfolio Builder, Compare, scoring pillars (plain language, glossary-linked, design §12.1). *(Error/loading infrastructure lands earlier — P2.9/P2.10 — so every panel built after P2 gets it for free.)*
 - **Acceptance:** 100% of scores/charts have a help affordance (§2.3 metric); copy reviewed against design principles (hedged claims, numbers first).
 
 ### P6.8 `[infra]` Deployment polish + disclaimer audit

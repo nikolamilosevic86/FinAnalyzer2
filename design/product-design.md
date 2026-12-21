@@ -1,7 +1,7 @@
 # FinAnalyzer 2 — Product Design Document
 
-**Version:** 1.6.1 · **Date:** 2026-12-22 · **Status:** Ready for implementation — decisions locked
-*(v1.6.1 — test-coverage gate ≥ 70% CI-enforced added to §2.3; watchlist persistence decided as localStorage (F12); implementation plan linked: docs/implementation-plan.md.*
+**Version:** 1.7 · **Date:** 2026-12-22 · **Status:** Ready for implementation — decisions locked
+*(v1.7 — added §4.5.1 interactive charts & visualization standard (Recharts as the single chart library, per-chart interactivity requirements, data-table fallbacks) and §4.8 user-transparent error handling (error taxonomy, RFC 7807 API error envelope with correlation IDs, retry semantics, never-blank rule).*
 *(v1.6 — added Pillar 6: intrinsic value via Benjamin Graham's revised formula (V = [EPS × (8.5 + 2g) × 4.4] / Y) with margin of safety; composite re-weighted to six pillars (§6.6–6.8); FRED AAA bond yield added as a data domain; Graham margin of safety added to the ML feature set; company/compare UI updated.
 v1.5 — product decisions applied: free-tier data only; rule-based narratives with optional free NVIDIA NIM; no auth in v1; universe extended to European large caps (Euro Stoxx 50 + DAX) with currency handling (§5.1.5); 1-year news backfill; CLI-only backtests; default risk profiles; Podman deployment. §11 converted to a decisions log.
 v1.4 — final consistency pass: scheduler decision unified, routes completed, Peers added as a data domain.
@@ -326,15 +326,41 @@ Solved with **cvxpy** (OSQP/ECOS backend; scipy SLSQP fallback). The same run al
 ### 4.5 Cross-cutting UI Requirements
 
 - **Design system: HeroUI** (formerly NextUI) is the mandated component library — all UI is built from HeroUI components (`Button`, `Card`, `Table`, `Modal`, `Tabs`, `Slider`, `Select`, `Chip`, `Progress`, `Tooltip`, `Navbar`, `Accordion`) on its Tailwind-based theme; no ad-hoc component styling outside HeroUI theme tokens. Custom visuals (charts, heatmaps) are wrapped in HeroUI `Card` for consistent surfaces.
+- **Chart library: Recharts** — the single chart library for all views (React-idiomatic, vitest-testable, themeable from HeroUI tokens). No second chart library: the correlation heatmap is a custom CSS-grid component, not an ECharts import. All charts render through the shared chart kit (§4.5.1).
 - Responsive: usable at 1280px+ desktop; tablet fallback stacks columns.
 - Dark/light theme via HeroUI's built-in theme provider; sentiment colors accessible (not color-only — always pair color with emoji/label/number).
 - All monetary values currency-formatted with locale **in the security's reporting currency**; portfolio-level aggregates convert to the base currency (default USD) using daily FX rates (§5.1.5); percentages 1 decimal.
-- Empty/loading/error states for every panel (skeletons, "No news in window", "Sentiment model unavailable — showing document polarity only").
+- Empty/loading/error states for every panel — specified precisely in §4.8 (never blank, always actionable).
 - Every AI-generated block carries a visible "AI-generated, not financial advice" tag and generation timestamp.
 - **"How to read this" pattern**: every score, chart, and ratio has an info icon revealing a 2–3 sentence plain-language explanation (design principle 1). One shared HeroUI `Tooltip`/`Popover` component fed by a single help-content module — no per-screen copy drift.
 - **Keyboard & accessibility**: `⌘K`/`Ctrl+K` global search; arrow-key row navigation with `Enter` to open; `Esc` closes modals; visible focus rings (HeroUI defaults); ARIA labels on all charts; `prefers-reduced-motion` respected.
 - **Onboarding & empty states**: first run shows a 3-step guide (choose universe → scan the ranked list → build a portfolio) as dismissible HeroUI `Card` callouts inside the real UI — no modal tour. Every empty state says what will appear here and how to get it ("No watchlist stocks yet — tap ★ on any row").
 - **UX writing tone**: numbers first, plain language, jargon only with an inline tooltip; hedged claims ("model estimates", "historically") rather than predictions.
+
+#### 4.5.1 Interactive charts & visualization standard
+
+Charts are first-class analysis tools, not decoration. Every chart in the app follows this standard.
+
+**Shared chart kit** (`frontend/src/components/charts/`): every chart renders inside `ChartCard`, which provides — uniformly — a title, "as of" date chip, `HowToRead` help affordance, loading skeleton, empty state, error state with retry (§4.8), and an ARIA label + **data-table fallback** (a visually-hidden table of the underlying points, so screen-reader and no-JS users get the numbers, not just pixels).
+
+**Interactivity requirements per chart:**
+
+| Chart | Interactions |
+|---|---|
+| Price chart (company) | Crosshair with date/OHLC/volume tooltip; zoom + pan (brush) with a "reset zoom" affordance; range toggles (3M/1Y/5Y); legend toggles for SMA50/SMA200 and the sentiment overlay; hover syncs a date readout |
+| Sentiment time chart | Hover tooltip (date, mean sentiment, article count); **click a day → filters the news feed below to that date** (chart-driven filtering, clearable); window toggles 30/90/365d |
+| Efficient frontier | Hover any point → tooltip with that portfolio's top-5 holdings and vol/return; MinVol, MaxSharpe, and the user's portfolio are distinct clickable markers; clicking a reference marker shows its allocation side-by-side with the user's |
+| Risk contribution | Horizontal bars sorted descending; hover shows exact % and the holding's weight; clicking a holding navigates to its company page |
+| Correlation heatmap | Hover a cell → pair names + coefficient; click a cell → highlights both tickers' rows in the allocation table |
+| Sector donut | Hover/click a slice → sector weight + holdings count; slice click filters the allocation table to that sector |
+| Compare radar | Legend toggles per ticker (2–4 overlaid); hover an axis → all tickers' values on that pillar |
+| Ranked-list pillar mini-bars | Hover a bar → pillar name, score, and one-line reason |
+
+**Visual language:** colors come only from HeroUI theme tokens (semantic: positive/negative/neutral map to the same tokens as sentiment chips); one accent color per data series, consistent across all charts (e.g., sentiment is always the same hue everywhere); axes labeled with units; gridlines subtle; no 3D, no gratuitous animation (and `prefers-reduced-motion` disables what remains).
+
+**Honesty rules (design principles 1 & 3):** a chart never shows a value that isn't also reachable as text (tooltip + data-table fallback + the underlying panel); estimated quantities (expected return, sentiment) are labeled as estimates in the chart subtitle; truncated/winsorized data says so (e.g., the frontier note "constrained portfolio sits inside the curve — the price of your guardrails").
+
+**Performance:** long series downsampled for rendering (LTTB) with full fidelity retained in tooltips; charts memoized; a chart never re-renders on unrelated state changes.
 
 ### 4.6 App shell, navigation & information architecture
 
@@ -354,6 +380,45 @@ Side-by-side comparison of 2–4 tickers, entered from the ranked list's compare
 - **Delta column**: each ticker's value vs. the group median, so "is 38 P/E expensive?" is answered relative to the actual comparison set, not the whole market.
 - **Normalized radar/spider chart** of the six pillars for shape-of-quality comparison (HeroUI `Card` wrapper).
 - **Shared "how to read" footer** and the same N/A-with-reason rules as the company page.
+
+### 4.8 Error handling & user transparency
+
+Errors are honest, actionable, and never silent. This section is the contract for what a user sees when something goes wrong — it operationalizes design principle 7 ("data gaps are stated, not papered over") for failure, not just absence.
+
+**Never rules:** never a blank section; never a raw stack trace or HTTP code with no explanation; never a dead end (every error offers a next action); never an error that silently hides data the user could still use.
+
+**Error taxonomy and presentation:**
+
+| Class | Example | What the user sees |
+|---|---|---|
+| **Data unavailable** | No analyst coverage for a small-cap | Inline `N/A — reason` in the metric's place ("N/A — fewer than 5 analysts cover APLE"); rest of the page fully functional |
+| **Provider outage** | Yahoo prices down, circuit breaker open (§5.1.2) | Amber panel banner: "Live price data is temporarily unavailable (source: Yahoo Finance). Showing last synced data from 21 Dec, 22:04 UTC." Data still renders, clearly dated; `[Retry]` button |
+| **Partial scoring** | ML pillar missing for a 2024 listing | Confidence badge shows `5/6`; score breakdown lists the missing pillar with its reason; composite re-normalized and labeled as such |
+| **Invalid input** | Compare with 5 tickers; portfolio N = 80 | Inline field-level message next to the control ("Compare up to 4 tickers — remove one"), never a modal; the control keeps the user's input for editing |
+| **Section failure** | One API call fails while others succeed | Only that panel shows an error card: "Couldn't load analyst ratings. [Retry]" — siblings render normally |
+| **Page failure** | Company endpoint 500s | Page-level fallback with the ticker still visible, `[Retry]` and `[Back to dashboard]`; correlation ID shown for support |
+| **Action failure** | Save portfolio fails | HeroUI toast: "Portfolio wasn't saved — the server didn't respond. [Retry]"; the wizard state is preserved so retry is one click |
+| **Stale data** | Fundamentals older than threshold | Amber/red freshness flag per §4.2 — a warning, not an error; data stays usable |
+
+**API error contract (RFC 7807).** All non-2xx responses return `application/problem+json`:
+
+```json
+{
+  "type": "https://finanalyzer2.dev/errors/provider-unavailable",
+  "title": "Data source temporarily unavailable",
+  "detail": "Price data for NVDA is temporarily unavailable. Last synced data is shown.",
+  "status": 503,
+  "correlation_id": "01JGQ9..."
+}
+```
+
+- `detail` is user-safe plain language (no stack traces, no provider internals, no SQL — working agreement §2); machine-readable `type` lets the frontend map error classes to presentation (the table above) without string-matching messages.
+- Every response (success and error) carries an `X-Correlation-ID` set by middleware; the frontend includes it in error cards and toasts, and the structured logger emits the same ID — a user-reported `correlation_id` pinpoints the exact server log line.
+- Typed exception hierarchy (`ProviderError`, `NoDataError`, `ValidationError`, `ScoringError`, …) maps 1:1 to problem `type`s via FastAPI exception handlers — handlers never leak internals by default.
+
+**Frontend error infrastructure:** one typed API client error class parsed from the problem envelope; a global `ErrorBoundary` per route + per-chart (a broken chart must not blank the page); a `useRetry` pattern (idempotent GETs retry with backoff, mutations never auto-retry); a single toast system for background-action failures; all error copy lives in the same central help-content module as `HowToRead` text, so tone stays consistent ("hedged, plain, actionable").
+
+**Degradation over failure:** whenever partial data is usable, show it with its caveats rather than failing the whole view — a company page with 4 of 6 pillars is still worth rendering, with the gaps labeled.
 
 ---
 
@@ -674,6 +739,7 @@ backend/
 - **cvxpy** (OSQP/ECOS) for the mean-variance QP in the Portfolio Builder (§4.4); **scikit-learn** `LedoitWolf` for covariance shrinkage; scipy SLSQP as solver fallback.
 - **Transformers** (`ProsusAI/finbert`) for document sentiment; ABSA via zero-shot NLI (`facebook/bart-large-mnli`) or LLM extraction behind the same interface so the implementation can swap.
 - **Rule-based narrative engine** (`narrative_service`): template + conditional-rule library over structured data — deterministic, golden-file tested, zero external dependency. Optional **NVIDIA NIM client** behind `NARRATIVE_LLM_ENABLED` (default off): free build.nvidia.com key via env, rate-limited, strict grounding (numbers must exist in the payload), automatic fallback to the rule-based text on any failure. No OpenAI/Azure dependency anywhere.
+- **Error contract:** all exceptions map to RFC 7807 `problem+json` responses via FastAPI exception handlers (user-safe `detail`, machine-readable `type`, no internals); `X-Correlation-ID` middleware ties every response to its structured log line (§4.8).
 
 **API surface (v1, REST, `/api/v1`)**
 
@@ -716,6 +782,9 @@ frontend/
                     # ExecutivesPanel, ScoreBreakdown, AnalysisTabs, ModelVotes,
                     # CompareTable, PeerPanel, ConfidenceBadge, RiskBandChip,
                     # HowToRead (shared help popover),
+                    # charts/: ChartCard, ChartSkeleton, ChartErrorBoundary,
+                    #   DataTableFallback (shared chart kit, §4.5.1)
+                    # errors/: ErrorState, PanelErrorCard, ToastProvider (§4.8)
                     # PortfolioWizard, AllocationTable, FrontierChart,
                     # RiskContributionChart, CorrelationHeatmap, SectorDonut
     hooks/          # useRanking, useCompany, useNews, usePortfolio, useCompare
@@ -724,7 +793,7 @@ frontend/
     theme/          # HeroUI provider + theme tokens (dark/light)
 ```
 
-- **HeroUI** (formerly NextUI) as the component system on its Tailwind foundation — mandated for all views, see §4.5; **TanStack Query** for server state (caching, refetch-on-focus off for bulk data); **TanStack Virtual** for the 3,000-row table; **Recharts** or **ECharts** for price + sentiment charts.
+- **HeroUI** (formerly NextUI) as the component system on its Tailwind foundation — mandated for all views, see §4.5; **Recharts** as the single chart library behind the shared chart kit (§4.5.1); **TanStack Query** for server state (caching, refetch-on-focus off for bulk data, built-in retry semantics for idempotent GETs); **TanStack Virtual** for the ~3,100-row table.
 - Route: `/` (dashboard — the Watchlist nav item deep-links to `/?universe=watchlist`, no separate page), `/company/:ticker` (company dashboard), `/portfolio` (builder + results), `/compare?tickers=A,B,C` (Compare view). Deep-linkable filters in query params.
 - Accessibility: WCAG AA contrast; sentiment never encoded by color alone.
 
