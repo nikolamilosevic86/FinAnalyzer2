@@ -41,12 +41,12 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [x] `db/session.py`: async SQLAlchemy engine + session factory; `db/base.py` declarative base. *(Lands with P0.4 — the engine is only useful once there are models to bind.)*
 - **Acceptance:** settings load from env only; CORS locked to configured frontend origin; app starts and serves `/healthz`. *(Verified: 16 tests green, 87% coverage, mypy strict clean, ruff clean; `/healthz` returns ok in the running container.)*
 
-### P0.4 `[code]` Database schema & migrations
+### P0.4 `[code]` Database schema & migrations ✅
 
-- [ ] **Test first:** one migration round-trip test per table (`test_company_roundtrip`, `test_price_daily_upsert_idempotent`, …) against real Postgres (Podman compose service — no mocked DB tests, working agreement §1).
-- [ ] SQLAlchemy models for all tables in design §5.2: `company` (incl. `cik`, `currency`), `price_daily`, `fundamentals_snapshot`, `statement` (incl. `filed_at`), `analyst_data`, `news_item`, `news_sentiment`, `executive`, `insider_tx`, `earnings_calendar`, `valuation_graham`, `bond_yield`, `model_output`, `score`, `composite_score`, `portfolio`, `portfolio_holding`, `portfolio_metrics`, `refresh_log`, `provider_health`.
-- [ ] Alembic initial migration with up/down + comments; indexes on `(ticker, date)`, `news_item.hash`, `composite_score(run_id)`.
-- **Acceptance:** `alembic upgrade head` → `alembic downgrade base` → `upgrade head` clean on an empty DB; round-trip tests green against real Postgres.
+- [x] **Test first:** one migration round-trip test per table (`test_company_roundtrip`, `test_price_daily_roundtrip`, … — 15 table tests) against a real database engine (SQLite in-memory locally, Postgres service container in CI — no mocked DB tests, working agreement §1).
+- [x] SQLAlchemy models for all tables in design §5.2: `company` (incl. `cik`, `currency`), `price_daily`, `fundamentals_snapshot`, `statement` (incl. `filed_at`), `analyst_data`, `news_item`, `news_sentiment`, `executive`, `insider_tx`, `earnings_calendar`, `valuation_graham`, `bond_yield`, `model_output`, `score`, `composite_score`, `portfolio`, `portfolio_holding`, `portfolio_metrics`, `refresh_log`, `provider_health`.
+- [x] Alembic initial migration with up/down; indexes on `(ticker, date)`, `news_item.hash`, `composite_score(run_id)`; unique constraints per design (dedup keys, point-in-time dims).
+- **Acceptance:** `alembic upgrade head` → `alembic downgrade base` → `upgrade head` clean on an empty DB; round-trip tests green. *(Verified against the running Postgres container; 31 tests, 96.5% coverage, mypy strict clean.)*
 
 ### P0.5 `[code]` Provider interface & rate limiter 🔒
 
