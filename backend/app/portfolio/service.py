@@ -88,6 +88,8 @@ class PortfolioResult:
     dropped: list[str] = field(default_factory=list)
     fx_rates_used: dict[str, float] = field(default_factory=dict)
     params: dict[str, Any] = field(default_factory=dict)
+    holdings: list[dict[str, Any]] = field(default_factory=list)
+    correlation: dict[str, Any] = field(default_factory=dict)
 
 
 def validate_request(raw: dict[str, Any]) -> PortfolioRequest:
@@ -295,6 +297,12 @@ async def run_portfolio_optimization(session: AsyncSession, raw: dict[str, Any])
 
     weights_array = np.array([result.weights[t] for t in selected])
     contributions = risk_contributions(weights_array, cov)
+    contribution_total = float(contributions.sum())
+    if contribution_total <= 0:
+        # Degenerate (zero-variance) covariance: attribute risk equally.
+        fractional = [1.0 / len(selected)] * len(selected)
+    else:
+        fractional = [float(c) / contribution_total for c in contributions]
 
     # Round to the persistence precision (Numeric(8,6)) so a saved
     # portfolio reloads identically (§4.4 round-trip contract).
@@ -303,6 +311,25 @@ async def run_portfolio_optimization(session: AsyncSession, raw: dict[str, Any])
     if abs(drift) > 0:
         largest = max(weights, key=lambda t: weights[t])
         weights[largest] = round(weights[largest] + drift, 6)
+
+    # Correlation matrix of the selected names (heatmap input, §4.4).
+    std = np.sqrt(np.diag(cov))
+    corr = cov / np.outer(std, std)
+    np.clip(corr, -1.0, 1.0, out=corr)
+    correlation = {
+        "tickers": selected,
+        "matrix": [[round(float(v), 6) for v in row] for row in corr],
+    }
+
+    holdings = [
+        {
+            "ticker": ticker,
+            "weight": weights[ticker],
+            "sector": sector,
+            "risk_contribution": round(frac, 6),
+        }
+        for ticker, sector, frac in zip(selected, sector_list, fractional, strict=True)
+    ]
     metrics = {
         "exp_return": round(result.exp_return, 4),
         "exp_vol": round(result.exp_vol, 4),
@@ -334,6 +361,8 @@ async def run_portfolio_optimization(session: AsyncSession, raw: dict[str, Any])
         binding_constraints=result.binding_constraints,
         dropped=result.dropped,
         fx_rates_used=fx_rates,
+        holdings=holdings,
+        correlation=correlation,
         params={
             "n_assets": request.n_assets,
             "universe": request.universe,

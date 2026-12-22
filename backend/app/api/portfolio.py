@@ -46,6 +46,24 @@ class OptimizeRequest(BaseModel):
     include_frontier: bool = Field(default=True, description="Compute the frontier")
 
 
+class Holding(BaseModel):
+    """One holding with its sector and fractional risk contribution."""
+
+    ticker: str = Field(description="The holding ticker")
+    weight: float = Field(description="Portfolio weight (0–1)")
+    sector: str | None = Field(default=None, description="The company's sector")
+    risk_contribution: float = Field(
+        description="Fractional share of total portfolio risk (sums to 1)"
+    )
+
+
+class CorrelationMatrix(BaseModel):
+    """The correlation matrix of the selected names (heatmap input)."""
+
+    tickers: list[str] = Field(description="Row/column order of the matrix")
+    matrix: list[list[float]] = Field(description="N×N correlation matrix, unit diagonal")
+
+
 class OptimizeResponse(BaseModel):
     """Response of ``POST /portfolio/optimize``."""
 
@@ -63,6 +81,12 @@ class OptimizeResponse(BaseModel):
     dropped: list[str] = Field(default_factory=list, description="Names dropped below the floor")
     fx_rates_used: dict[str, float] = Field(
         default_factory=dict, description="FX rates used for the liquidity floor"
+    )
+    holdings: list[Holding] = Field(
+        default_factory=list, description="Per-holding sector + risk contribution"
+    )
+    correlation: CorrelationMatrix | None = Field(
+        default=None, description="Correlation matrix of the selected names"
     )
 
 
@@ -123,6 +147,16 @@ async def optimize(body: OptimizeRequest, session: AsyncSession = _DB_SESSION) -
         binding_constraints=result.binding_constraints,
         dropped=result.dropped,
         fx_rates_used=result.fx_rates_used,
+        holdings=[
+            Holding(
+                ticker=h["ticker"],
+                weight=h["weight"],
+                sector=h["sector"],
+                risk_contribution=h["risk_contribution"],
+            )
+            for h in result.holdings
+        ],
+        correlation=CorrelationMatrix(**result.correlation) if result.correlation else None,
     )
 
 

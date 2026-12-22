@@ -19,6 +19,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+import pytest
 from app.db.models import Company, FundamentalsSnapshot, FxRate, PriceDaily
 from app.scoring.runner import run_scoring
 
@@ -203,3 +204,48 @@ def test_infeasible_returns_actionable_message(
     )
     assert response.status_code == 422
     assert "max_weight" in response.json()["detail"]
+
+
+def test_optimize_returns_holdings_with_sector_and_risk_contribution(
+    client: TestClient, db_session: AsyncSession
+) -> None:
+    """Holdings carry sector + risk contribution for the P6.5 charts (§4.4)."""
+    asyncio.run(_seed_universe(db_session, n=8))
+    response = client.post(
+        "/api/v1/portfolio/optimize",
+        json={"n_assets": 5, "universe": "all"},
+    )
+    assert response.status_code == 200
+    holdings = response.json()["holdings"]
+    assert len(holdings) == 5
+    for holding in holdings:
+        assert holding["ticker"]
+        assert 0.0 <= holding["weight"] <= 0.25
+        assert holding["sector"] is not None  # seeded with Sector0–2
+        # A negative contribution is legitimate: a diversifying position
+        # that reduces total portfolio risk (w_i·(Σw)_i < 0). With negative
+        # members, individual fractional shares can exceed 1 in magnitude.
+        assert holding["risk_contribution"] == holding["risk_contribution"]  # finite
+    # Risk contributions sum to the portfolio variance (fractional shares);
+    # 6dp rounding per holding allows a small drift.
+    total = sum(h["risk_contribution"] for h in holdings)
+    assert total == pytest.approx(1.0, abs=1e-4)
+
+
+def test_optimize_returns_correlation_matrix(client: TestClient, db_session: AsyncSession) -> None:
+    """The correlation matrix of the selected names feeds the heatmap (§4.4)."""
+    asyncio.run(_seed_universe(db_session, n=8))
+    response = client.post(
+        "/api/v1/portfolio/optimize",
+        json={"n_assets": 5, "universe": "all"},
+    )
+    assert response.status_code == 200
+    correlation = response.json()["correlation"]
+    assert set(correlation["tickers"]) == set(response.json()["weights"])
+    matrix = correlation["matrix"]
+    assert len(matrix) == 5
+    for i, row in enumerate(matrix):
+        assert len(row) == 5
+        assert row[i] == pytest.approx(1.0, abs=1e-9)  # unit diagonal
+        for value in row:
+            assert -1.0 <= value <= 1.0
