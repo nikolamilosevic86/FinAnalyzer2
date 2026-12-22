@@ -9,7 +9,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { DashboardPage } from "./pages/DashboardPage";
 import { CompanyPage } from "./pages/CompanyPage";
+import { ComparePage } from "./pages/ComparePage";
 import { RouteErrorBoundary } from "./components/errors/RouteErrorBoundary";
+import { loadWatchlist } from "./lib/watchlist";
 
 /**
  * One QueryClient per App instance (not module-level): a shared client
@@ -39,7 +41,14 @@ const NAV_ITEMS = ["Dashboard", "Portfolio", "Compare", "Watchlist"] as const;
 export default function App() {
   const [active, setActive] = useState<(typeof NAV_ITEMS)[number]>("Dashboard");
   const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
+  const [watchlistTickers, setWatchlistTickers] = useState<string[]>(() => loadWatchlist());
   const queryClient = useAppQueryClient();
+
+  // Keep the watchlist view in sync when the user toggles on a company page.
+  const openCompany = (ticker: string): void => {
+    setSelectedTicker(ticker);
+    setWatchlistTickers(loadWatchlist());
+  };
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -80,7 +89,19 @@ export default function App() {
               <CompanyPage ticker={selectedTicker} />
             </>
           ) : active === "Dashboard" ? (
-            <DashboardPage onOpenCompany={setSelectedTicker} />
+            <DashboardPage onOpenCompany={openCompany} />
+          ) : active === "Compare" ? (
+            <ComparePage />
+          ) : active === "Watchlist" ? (
+            <DashboardPage
+              onOpenCompany={openCompany}
+              tickerFilter={watchlistTickers}
+              emptyMessage={
+                watchlistTickers.length === 0
+                  ? "Your watchlist is empty — open a company page and add it."
+                  : "No watchlist companies have been scored yet."
+              }
+            />
           ) : (
             <div className="p-8 text-default-500">
               {active} view lands with the next milestone.

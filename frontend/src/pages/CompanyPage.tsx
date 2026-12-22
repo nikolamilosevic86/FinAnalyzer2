@@ -21,6 +21,8 @@ import { PeerPanel } from "../components/company/PeerPanel";
 import { RankChangeArrow } from "../components/company/RankChangeArrow";
 import { ConfidenceBadge } from "../components/dashboard/ConfidenceBadge";
 import { formatCurrency } from "../lib/format";
+import { addToWatchlist, isOnWatchlist, removeFromWatchlist } from "../lib/watchlist";
+import { useState } from "react";
 
 interface CompanyPageProps {
   ticker: string;
@@ -29,6 +31,7 @@ interface CompanyPageProps {
 export function CompanyPage({ ticker }: CompanyPageProps) {
   const query = useCompany(ticker);
   const breakdown = useScoreBreakdown(ticker);
+  const [onWatchlist, setOnWatchlist] = useState(() => isOnWatchlist(ticker));
 
   if (query.isLoading) {
     return (
@@ -128,6 +131,24 @@ export function CompanyPage({ ticker }: CompanyPageProps) {
             </span>
           </p>
         )}
+        <button
+          type="button"
+          aria-pressed={onWatchlist}
+          data-testid="watchlist-toggle"
+          onClick={() => {
+            const next = onWatchlist
+              ? removeFromWatchlist(ticker)
+              : addToWatchlist(ticker);
+            setOnWatchlist(next.includes(ticker.toUpperCase()));
+          }}
+          className={`w-fit rounded-small border-1 px-3 py-1 text-small ${
+            onWatchlist
+              ? "border-warning-400 bg-warning-50 text-warning-700"
+              : "border-default-300 hover:bg-default-100"
+          }`}
+        >
+          {onWatchlist ? "★ On watchlist" : "☆ Add to watchlist"}
+        </button>
       </header>
 
       {/* Section 1/2: price chart + fundamentals grid */}

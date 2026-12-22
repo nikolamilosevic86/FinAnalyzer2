@@ -26,19 +26,28 @@ const VISIBLE_COLUMNS = [
 interface DashboardPageProps {
   /** Called when the user opens a company page from a ranking row. */
   onOpenCompany?: (ticker: string) => void;
+  /** Explicit ticker filter (the watchlist view, F12). */
+  tickerFilter?: string[];
+  /** Custom empty-state message (e.g. the empty watchlist). */
+  emptyMessage?: string;
 }
 
 /**
  * The main dashboard view: freshness banner, universe selector, ranked
  * table, CSV export.
  */
-export function DashboardPage({ onOpenCompany }: DashboardPageProps = {}) {
+export function DashboardPage({
+  onOpenCompany,
+  tickerFilter,
+  emptyMessage,
+}: DashboardPageProps = {}) {
   const [universe, setUniverse] = useState<"sp500" | "europe" | "all">("sp500");
   const [page, setPage] = useState(1);
   const { data, isLoading, error, refetch } = useRanking({
     page,
     pageSize: 50,
     universe,
+    ...(tickerFilter && tickerFilter.length > 0 ? { tickers: tickerFilter.join(",") } : {}),
   });
 
   if (isLoading) {
@@ -63,6 +72,16 @@ export function DashboardPage({ onOpenCompany }: DashboardPageProps = {}) {
   }
 
   const rows: RankingRow[] = data?.rows ?? [];
+
+  if (rows.length === 0 && emptyMessage) {
+    return (
+      <div className="p-4">
+        <p className="rounded-medium border-1 border-default-200 bg-content1 p-6 text-small text-default-500">
+          {emptyMessage}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="p-4">

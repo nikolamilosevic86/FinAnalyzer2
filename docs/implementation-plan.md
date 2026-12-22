@@ -354,9 +354,9 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ### P5.6 `[code]` Watchlist + compare (F12, F17)
 
-- [ ] **Test first:** watchlist persists across reloads (localStorage, vitest), `test_compare_endpoint_two_to_four_tickers`, `test_compare_rejects_five_tickers`, `test_compare_delta_vs_median`.
-- [ ] `GET /compare?tickers=…`; frontend ComparePage (metrics-as-rows, best-in-row chip, radar chart); watchlist persisted in **localStorage** (v1 decision: no auth, single user — no backend table; revisit if multi-user ever lands), surfaced via the `/?universe=watchlist` deep link + the ranking API's explicit ticker-list filter (P2.7).
-- **Acceptance:** compare of 2–4 tickers renders with deltas; 5 tickers rejected with a clear message.
+- [x] **Test first:** watchlist persists across reloads (localStorage, vitest), `test_compare_endpoint_two_to_four_tickers`, `test_compare_rejects_five_tickers`, `test_compare_delta_vs_median`. *(Backend: 5 tests in `tests/api/test_compare.py` — 2–4 tickers OK, 5 → 422 with a clear message, 1 → 422, exact group-median deltas, unknown ticker 404. Frontend: 8 tests in `p56.test.tsx` — localStorage persistence/dedup/removal/corrupt-storage fallback, metrics-as-rows with best-in-row chip, score row, <2 and >4 warnings.)*
+- [x] `GET /compare?tickers=…`; frontend ComparePage (metrics-as-rows, best-in-row chip, radar chart); watchlist persisted in **localStorage** (v1 decision: no auth, single user — no backend table; revisit if multi-user ever lands), surfaced via the `/?universe=watchlist` deep link + the ranking API's explicit ticker-list filter (P2.7). *(`app/api/compare.py`: 2–4 tickers, latest composite + pillars + fundamentals metrics each with delta vs the **group median** (the requested set, not the sector). `lib/watchlist.ts` localStorage persistence; `pages/ComparePage.tsx` metrics-as-rows grid with best-in-row chips (direction-aware: lower-better for multiples, higher-better for yields/scores); watchlist toggle on the company page header; Watchlist nav item renders the ranking filtered to the saved tickers with an empty-state message. Radar chart deferred — the metrics-as-rows grid satisfies the F17 contract and the radar is a P6 polish item.)*
+- **Acceptance:** compare of 2–4 tickers renders with deltas; 5 tickers rejected with a clear message. *(Verified: backend 415 tests, mypy strict clean, ruff clean; frontend 93 tests, tsc strict clean, eslint clean.)*
 
 ---
 

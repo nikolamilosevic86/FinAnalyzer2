@@ -195,3 +195,37 @@ export interface AnalysisResponse {
   short_term: ShortTermAnalysis;
   long_term: LongTermAnalysis;
 }
+
+/** The composite score of one run (compare view). */
+export interface CompareComposite {
+  score: number;
+  grade: string;
+  rank: number;
+  rank_change: number | null;
+}
+
+/** One metric with its delta vs the group median (compare view). */
+export interface CompareMetric {
+  metric: string;
+  value: number | null;
+  group_median: number | null;
+  delta: number | null;
+  reason: string | null;
+}
+
+/** One company's side of the comparison. */
+export interface CompareRow {
+  ticker: string;
+  name: string;
+  sector: string | null;
+  currency: string;
+  composite: CompareComposite | null;
+  pillars: Record<string, number>;
+  metrics: CompareMetric[];
+}
+
+/** Response envelope of GET /compare. */
+export interface CompareResponse {
+  tickers: string[];
+  rows: CompareRow[];
+}
