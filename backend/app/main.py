@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import admin_router, ranking_router
 from app.core.config import Settings, get_settings
+from app.core.errors import CorrelationIdMiddleware, install_error_handlers
 from app.core.logging import configure_logging, get_logger
 
 logger = get_logger(__name__)
@@ -49,6 +50,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+
+    # Correlation ID first (outermost) so error handlers can read it.
+    app.add_middleware(CorrelationIdMiddleware)
+    install_error_handlers(app)
 
     app.add_middleware(
         CORSMiddleware,

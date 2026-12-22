@@ -205,11 +205,11 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [ ] `components/errors/`: `ErrorState`, `PanelErrorCard`, `ToastProvider`; error copy lives in the central help-content module (same tone rules as `HowToRead`).
 - **Acceptance:** a mocked 503 renders the amber "showing last synced data" banner with a working `[Retry]`; a mocked 500 on one panel leaves sibling panels rendering; correlation ID from the mock appears in the error card.
 
-### P2.11 `[code]` RFC 7807 error contract + correlation IDs 🔒
+### P2.11 `[code]` RFC 7807 error contract + correlation IDs 🔒 ✅
 
-- [ ] **Test first:** `test_errors_are_problem_json` (content-type + shape for 404/422/500/503), `test_detail_is_user_safe` (asserts no stack trace, no SQL, no provider internals in any error response), `test_error_type_maps_to_exception_class`, `test_correlation_id_set_on_every_response`, `test_correlation_id_in_structured_logs`.
-- [ ] FastAPI exception handlers mapping the typed hierarchy (`ProviderError`, `NoDataError`, `ValidationError`, `ScoringError`, …) to problem `type`s; `X-Correlation-ID` middleware wired to the structured logger.
-- **Acceptance:** every non-2xx endpoint response conforms to the §4.8 envelope; a deliberately raised `ProviderError` produces the documented `type` and a user-safe `detail`.
+- [x] **Test first:** `test_errors_are_problem_json` (content-type + shape for 404/422/500/503), `test_detail_is_user_safe` (asserts no stack trace, no SQL, no provider internals in any error response), `test_error_type_maps_to_exception_class`, `test_correlation_id_set_on_every_response`, `test_correlation_id_in_structured_logs`. *(Plus: body/header correlation-ID match, RequestValidationError conversion — 7 tests.)*
+- [x] FastAPI exception handlers mapping the typed hierarchy (`ProviderError`, `NoDataError`, `ValidationError`, `ScoringError`, …) to problem `type`s; `X-Correlation-ID` middleware wired to the structured logger. *(`app/core/errors.py`: pure-ASGI correlation middleware (binds structlog contextvars, no BaseHTTPMiddleware overhead); handlers for ProviderError→503 provider-unavailable, NoDataError→404 no-data, RateLimitError→429 rate-limited, RequestValidationError→422 invalid-input, HTTPException→404/405, Exception→500 internal-error; user-safe detail filter strips SQL/traceback-looking text.)*
+- **Acceptance:** every non-2xx endpoint response conforms to the §4.8 envelope; a deliberately raised `ProviderError` produces the documented `type` and a user-safe `detail`. *(Verified: 7 tests green; 232 tests, 86.29% coverage, mypy strict clean, ruff clean.)*
 
 ### P2.12 `[code]` Frontend: app shell + ranked dashboard
 
