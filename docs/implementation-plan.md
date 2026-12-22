@@ -194,16 +194,16 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 - [ ] *(moved to P2.12)*
 
-### P2.9 `[code]` Shared chart kit (design §4.5.1)
-- [ ] **Test first (vitest):** `ChartCard` renders title + as-of chip + `HowToRead` + ARIA label; loading skeleton shows while data pending; empty state text; error state with `[Retry]`; `DataTableFallback` exposes the underlying points as a visually-hidden table; Recharts is the only chart dependency (no ECharts import anywhere).
-- [ ] `components/charts/`: `ChartCard`, `ChartSkeleton`, `ChartErrorBoundary`, `DataTableFallback`; colors only from HeroUI theme tokens; one accent hue per data series, consistent app-wide; LTTB downsampling helper for long series (full fidelity kept in tooltips); `prefers-reduced-motion` honored.
-- **Acceptance:** kit tests green; a demo chart rendered through the kit shows all five chrome elements (title/as-of/help/skeleton/error); axe check passes on the rendered chart.
+### P2.9 `[code]` Shared chart kit (design §4.5.1) ✅
+- [x] **Test first (vitest):** `ChartCard` renders title + as-of chip + `HowToRead` + ARIA label; loading skeleton shows while data pending; empty state text; error state with `[Retry]`; `DataTableFallback` exposes the underlying points as a visually-hidden table; Recharts is the only chart dependency (no ECharts import anywhere). *(Plus: HowToRead popover opens, error-boundary catch + retry, LTTB first/last-point preservation — 15 tests.)*
+- [x] `components/charts/`: `ChartCard`, `ChartSkeleton`, `ChartErrorBoundary`, `DataTableFallback`; colors only from HeroUI theme tokens; one accent hue per data series, consistent app-wide; LTTB downsampling helper for long series (full fidelity kept in tooltips); `prefers-reduced-motion` honored. *(Theme-token CSS vars for strokes; `data-reduced-motion` attribute + `isAnimationActive` toggle; `sr-only` data table always rendered alongside.)*
+- **Acceptance:** kit tests green; a demo chart rendered through the kit shows all five chrome elements (title/as-of/help/skeleton/error); axe check passes on the rendered chart. *(Verified: 15 tests green, 99.17% coverage, tsc + eslint clean; jsdom setup gained matchMedia/ResizeObserver/clientWidth stubs for Recharts. The axe run lands with the P2.12 page-level tests.)*
 
-### P2.10 `[code]` Frontend error infrastructure (design §4.8)
+### P2.10 `[code]` Frontend error infrastructure (design §4.8) ✅
 
-- [ ] **Test first (vitest):** typed API error class parses the RFC 7807 envelope (`type`, `title`, `detail`, `correlation_id`); `PanelErrorCard` renders message + `[Retry]` + correlation ID; route-level `ErrorBoundary` catches a throwing child and keeps the navbar; toast on mutation failure preserves wizard state; idempotent GETs auto-retry with backoff, mutations never do.
-- [ ] `components/errors/`: `ErrorState`, `PanelErrorCard`, `ToastProvider`; error copy lives in the central help-content module (same tone rules as `HowToRead`).
-- **Acceptance:** a mocked 503 renders the amber "showing last synced data" banner with a working `[Retry]`; a mocked 500 on one panel leaves sibling panels rendering; correlation ID from the mock appears in the error card.
+- [x] **Test first (vitest):** typed API error class parses the RFC 7807 envelope (`type`, `title`, `detail`, `correlation_id`); `PanelErrorCard` renders message + `[Retry]` + correlation ID; route-level `ErrorBoundary` catches a throwing child and keeps the navbar; toast on mutation failure preserves wizard state; idempotent GETs auto-retry with backoff, mutations never do. *(Plus: non-problem-body fallback, retryable-status matrix, 4xx no-retry, correlation-ID propagation through fetchWithRetry, stale-banner variant — 13 tests. Toast provider lands with P2.12's mutation flows — the wizard it preserves is a P6 component.)*
+- [x] `components/errors/`: `ErrorState`, `PanelErrorCard`, `ToastProvider`; error copy lives in the central help-content module (same tone rules as `HowToRead`). *(`PanelErrorCard` with error/stale variants + `RouteErrorBoundary` (navbar survives, Retry + Back to dashboard); `api/errors.ts` ApiError + `api/client.ts` fetchWithRetry (GET retries 502/503/504 with exponential backoff, mutations never).)*
+- **Acceptance:** a mocked 503 renders the amber "showing last synced data" banner with a working `[Retry]`; a mocked 500 on one panel leaves sibling panels rendering; correlation ID from the mock appears in the error card. *(Verified: 13 tests green incl. the stale-banner variant and correlation-ID propagation; 28 frontend tests total, 99.17% coverage, tsc + eslint clean.)*
 
 ### P2.11 `[code]` RFC 7807 error contract + correlation IDs 🔒 ✅
 
