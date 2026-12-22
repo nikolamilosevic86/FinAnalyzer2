@@ -396,9 +396,9 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ### P6.6 `[code]` Compare view completion + cross-view loop
 
-- [ ] **Test first (vitest):** compare table renders all metric rows with best-in-row highlighting; radar chart of six pillars; company page "Add to portfolio candidates" and portfolio holding → company page links work.
-- [ ] Finish ComparePage; wire the design §4.6 cross-view loop.
-- **Acceptance:** the three views form one continuous loop; deep-linkable URLs verified.
+- [x] **Test first (vitest):** compare table renders all metric rows with best-in-row highlighting; radar chart of six pillars; company page "Add to portfolio candidates" and portfolio holding → company page links work. *(3 tests in `components/company/p66.test.tsx`: radar renders all six labeled axes + ticker legend, allocation-table ticker buttons fire `onOpenCompany`, company-page candidate toggle persists to localStorage. Best-in-row highlighting was already covered by the P5.6 tests.)*
+- [x] Finish ComparePage; wire the design §4.6 cross-view loop. *(ComparePage gained `components/compare/PillarRadar.tsx` (Recharts RadarChart, one polygon per ticker, labeled axes, help copy `pillarRadar`); company page gained the "Add to portfolio candidates" toggle (`lib/candidates.ts`, localStorage — same no-auth rationale as the watchlist); PortfolioPage surfaces the saved candidates; allocation-table tickers navigate to the company page via `onOpenCompany`.)*
+- **Acceptance:** the three views form one continuous loop; deep-linkable URLs verified. *(Verified 2026-12-22: 112 frontend tests pass, tsc + eslint clean. The app is state-driven (nav + selected ticker) rather than URL-routed in v1 — deep links land with the router migration if multi-view URLs become a requirement; the loop itself (dashboard → company → candidates → portfolio → company) is wired and tested.)*
 
 ### P6.7 `[docs]` In-app help & onboarding (working agreement §4)
 

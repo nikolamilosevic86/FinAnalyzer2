@@ -22,6 +22,7 @@ import { RankChangeArrow } from "../components/company/RankChangeArrow";
 import { ConfidenceBadge } from "../components/dashboard/ConfidenceBadge";
 import { formatCurrency } from "../lib/format";
 import { addToWatchlist, isOnWatchlist, removeFromWatchlist } from "../lib/watchlist";
+import { addCandidate, isCandidate, removeCandidate } from "../lib/candidates";
 import { useState } from "react";
 
 interface CompanyPageProps {
@@ -32,6 +33,7 @@ export function CompanyPage({ ticker }: CompanyPageProps) {
   const query = useCompany(ticker);
   const breakdown = useScoreBreakdown(ticker);
   const [onWatchlist, setOnWatchlist] = useState(() => isOnWatchlist(ticker));
+  const [candidate, setCandidate] = useState(() => isCandidate(ticker));
 
   if (query.isLoading) {
     return (
@@ -148,6 +150,22 @@ export function CompanyPage({ ticker }: CompanyPageProps) {
           }`}
         >
           {onWatchlist ? "★ On watchlist" : "☆ Add to watchlist"}
+        </button>
+        <button
+          type="button"
+          aria-pressed={candidate}
+          data-testid="candidate-toggle"
+          onClick={() => {
+            const next = candidate ? removeCandidate(ticker) : addCandidate(ticker);
+            setCandidate(next.includes(ticker.toUpperCase()));
+          }}
+          className={`w-fit rounded-small border-1 px-3 py-1 text-small ${
+            candidate
+              ? "border-primary-400 bg-primary-50 text-primary-700"
+              : "border-default-300 hover:bg-default-100"
+          }`}
+        >
+          {candidate ? "✓ Portfolio candidate" : "+ Add to portfolio candidates"}
         </button>
       </header>
 

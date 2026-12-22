@@ -51,4 +51,6 @@ export const HELP = {
     "The efficient frontier shows the return/volatility trade-off: Min vol is the lowest-risk mix, Max Sharpe the best return per unit of risk, and Your portfolio the optimizer's pick for your risk aversion. Hover a marker for its top holdings. Historical estimates, not predictions.",
   correlationHeatmap:
     "How the holdings' returns move together, from −1 (opposite) to +1 (identical). Lower correlations between holdings mean better diversification. Based on the last year of daily returns; correlations change over time.",
+  pillarRadar:
+    "Each axis is one of the six scoring pillars (0–100). The shape shows where each company is strong or weak relative to the others — a balanced polygon means consistent pillars, a spike means one standout pillar. Model estimates, not advice.",
 } as const;

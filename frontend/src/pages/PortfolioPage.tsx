@@ -14,6 +14,7 @@ import { FrontierChart } from "../components/portfolio/FrontierChart";
 import { HELP } from "../content/help";
 import { HowToRead } from "../components/charts/HowToRead";
 import { useOptimizePortfolio, usePortfolioList } from "../hooks/usePortfolio";
+import { loadCandidates } from "../lib/candidates";
 import {
   allocationCsv,
   defaultParams,
@@ -76,6 +77,7 @@ export function PortfolioPage() {
   const [params, setParams] = useState<WizardParams>(defaultParams);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [result, setResult] = useState<OptimizeResultState | null>(null);
+  const [candidates] = useState<string[]>(() => loadCandidates());
   const optimize = useOptimizePortfolio();
   const savedList = usePortfolioList();
 
@@ -189,6 +191,12 @@ export function PortfolioPage() {
         >
           Optimize
         </button>
+        {candidates.length > 0 && (
+          <p className="mt-2 text-tiny text-default-500">
+            Portfolio candidates from company pages: {candidates.join(", ")} — the optimizer
+            draws from the full scored pool; candidates are a starting point for research.
+          </p>
+        )}
       </section>
 
       {blockedDetail && (

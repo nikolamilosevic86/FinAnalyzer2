@@ -9,6 +9,7 @@
 import { useState } from "react";
 import { PanelErrorCard } from "../components/errors/PanelErrorCard";
 import { ScoreBadge } from "../components/dashboard/ScoreBadge";
+import { PillarRadar } from "../components/compare/PillarRadar";
 import { useCompare } from "../hooks/useCompare";
 import { HELP } from "../content/help";
 import { HowToRead } from "../components/charts/HowToRead";
@@ -143,7 +144,9 @@ export function ComparePage({ initialTickers = [] }: ComparePageProps) {
       ) : query.isLoading && tickers.length >= 2 ? (
         <div className="h-64 w-full rounded-medium bg-default-100 motion-safe:animate-pulse" />
       ) : query.data ? (
-        <section aria-label="Comparison table" className="overflow-x-auto">
+        <>
+          <PillarRadar rows={query.data.rows} />
+          <section aria-label="Comparison table" className="overflow-x-auto">
           <table className="w-full border-collapse text-small">
             <caption className="sr-only">
               Side-by-side comparison. {HELP.peers}
@@ -207,7 +210,8 @@ export function ComparePage({ initialTickers = [] }: ComparePageProps) {
               })}
             </tbody>
           </table>
-        </section>
+          </section>
+        </>
       ) : (
         <p className="text-small text-default-500">
           Enter 2–4 tickers above to compare them side by side.
