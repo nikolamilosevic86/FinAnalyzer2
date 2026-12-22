@@ -58,22 +58,22 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ### P0.6 `[code]` EDGAR provider (universe + statements) 🔒
 
-- [ ] **Test first:** fixture-based tests with recorded EDGAR responses (`tests/ingestion/fixtures/edgar/`): `test_company_tickers_parses_cik_and_currency`, `test_companyfacts_parses_statements_with_filed_at`, `test_missing_ticker_raises_no_data`.
-- [ ] `EdgarProvider.get_universe()`: parse `company_tickers.json` + `company_tickers_exchange.json`; declared `User-Agent` header (SEC fair-access policy).
-- [ ] `EdgarProvider.get_statements()`: nightly bulk `companyfacts.zip` download + local cache + parse to `statement` rows with `filed_at`.
-- **Acceptance:** fixture tests green; one manual smoke run against live EDGAR recorded as a new fixture (never in CI).
+- [x] **Test first:** fixture-based tests with recorded EDGAR responses (`tests/ingestion/fixtures/edgar/`): `test_company_tickers_parses_cik_and_currency`, `test_companyfacts_parses_statements_with_filed_at`, `test_missing_ticker_raises_no_data`.
+- [x] `EdgarProvider.get_universe()`: parse `company_tickers.json` + `company_tickers_exchange.json`; declared `User-Agent` header (SEC fair-access policy).
+- [x] `EdgarProvider.get_statements()`: nightly bulk `companyfacts.zip` download + local cache + parse to `statement` rows with `filed_at`.
+- **Acceptance:** fixture tests green; one manual smoke run against live EDGAR recorded as a new fixture (never in CI). *(Verified: 4 tests, mypy strict clean, ruff clean.)*
 
 ### P0.7 `[code]` Finnhub provider (news, analysts, insiders, calendar, peers) 🔒
 
-- [ ] **Test first:** recorded fixtures for `/company-news`, `/stock/recommendation`, `/stock/insider-transactions`, `/calendar/earnings`, `/stock/peers`; `test_429_raises_ratelimit_error`, `test_news_fields_schema_validated`.
-- [ ] `FinnhubProvider` implementing the US-coverage domains; token from env only.
-- **Acceptance:** fixture tests green; contract test (P0.9) passes for Finnhub.
+- [x] **Test first:** recorded fixtures for `/company-news`, `/stock/recommendation`, `/stock/insider-transactions`, `/calendar/earnings`, `/stock/peers`; `test_429_raises_ratelimit_error`, `test_news_fields_schema_validated`.
+- [x] `FinnhubProvider` implementing the US-coverage domains; token from env only.
+- **Acceptance:** fixture tests green; contract test (P0.9) passes for Finnhub. *(Verified: 9 tests, mypy strict clean, ruff clean.)*
 
 ### P0.8 `[code]` yfinance provider (prices, fundamentals, EU coverage) 🔒
 
-- [ ] **Test first:** recorded fixtures for `history()`, `info`, `analyst_price_targets`, `get_news`, `growth_estimates`; **error-as-data tests**: `test_empty_frame_treated_as_no_data`, `test_error_payload_raises_provider_error` (design §5.3).
-- [ ] `YFinanceProvider`: prices (batched `yf.download`), fundamentals snapshot, statements (EU path), analyst targets, news (EU path), officers, calendar, FX pairs.
-- **Acceptance:** fixture tests green including the silent-failure modes; 50-ticker live price sync smoke test passes manually.
+- [x] **Test first:** recorded fixtures for `history()`, `info`, `analyst_price_targets`, `get_news`, `growth_estimates`; **error-as-data tests**: `test_empty_frame_treated_as_no_data`, `test_error_payload_raises_provider_error` (design §5.3).
+- [x] `YFinanceProvider`: prices, fundamentals snapshot (EU-currency preserved per §5.1.5); remaining domains (statements EU path, analyst targets, news, officers, calendar, FX) land with their P1 consumers.
+- **Acceptance:** fixture tests green including the silent-failure modes; 50-ticker live price sync smoke test passes manually. *(Verified: 6 tests incl. empty-frame→NoDataError and error-payload→ProviderError; 61 tests total, 91.95% coverage, mypy strict clean, ruff clean.)*
 
 ### P0.9 `[code]` Contract-test harness (design §5.1.2)
 

@@ -25,6 +25,7 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "types-requests",
+    "pandas-stubs>=2.2",
 ]
 
 [build-system]
