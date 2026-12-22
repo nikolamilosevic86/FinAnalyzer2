@@ -372,9 +372,9 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ### P6.2 `[code]` Optional NVIDIA NIM polish 🔒
 
-- [ ] **Test first:** `test_disabled_by_default`, `test_flag_off_returns_rule_based_text`, `test_429_falls_back_to_rule_based`, `test_schema_violation_falls_back`, `test_numbers_validated_against_payload`, `test_key_from_env_only`.
-- [ ] NIM client behind `NARRATIVE_LLM_ENABLED` (default off): rate-limited, nightly batch top-100 only, fallback on any failure; UI labels "AI-polished (NVIDIA NIM), not financial advice".
-- **Acceptance:** with flag off, zero network calls (test asserts); with flag on + mocked 429/timeout/bad-schema, rule-based text returned every time.
+- [x] **Test first:** `test_disabled_by_default`, `test_flag_off_returns_rule_based_text`, `test_429_falls_back_to_rule_based`, `test_schema_violation_falls_back`, `test_numbers_validated_against_payload`, `test_key_from_env_only`. *(11 tests in `tests/unit/test_nim_polish.py` — also timeout fallback, banned-phrase fallback, missing-key fallback, valid-polish-with-label, and the zero-calls-when-flag-off assertion.)*
+- [x] NIM client behind `NARRATIVE_LLM_ENABLED` (default off): rate-limited, nightly batch top-100 only, fallback on any failure; UI labels "AI-polished (NVIDIA NIM), not financial advice". *(`app/nlp/nim_polish.py`: the flag gates everything — even injected clients; the client is built lazily so flag-off constructs nothing; every failure path (429/timeout/schema/ungrounded/banned/missing key) returns the rule-based text unchanged; applied polishes carry `polish_label`. `app/nlp/nim_client.py`: async rate-limited httpx client for the NIM chat-completions endpoint, key from `NIM_API_KEY` env only.)*
+- **Acceptance:** with flag off, zero network calls (test asserts); with flag on + mocked 429/timeout/bad-schema, rule-based text returned every time. *(Verified: 11 tests green; 439 backend tests, mypy strict clean, ruff clean.)*
 
 ### P6.3 `[code]` Portfolio optimizer (design §4.4)
 

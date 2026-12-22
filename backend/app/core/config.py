@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     )
     finnhub_api_key: SecretStr | None = Field(default=None, description="Finnhub token")
     fred_api_key: SecretStr | None = Field(default=None, description="FRED API key")
+    nim_api_key: SecretStr | None = Field(
+        default=None,
+        description="NVIDIA NIM API key (only used when narrative_llm_enabled is on)",
+    )
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(
         default="INFO", description="Structured log level"
     )
