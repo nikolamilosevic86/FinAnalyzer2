@@ -330,9 +330,9 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ### P5.2 `[code]` Prices, analysts, intrinsic-value, executives, peers APIs
 
-- [ ] **Test first:** per-endpoint contract tests: `test_prices_range_bounded`, `test_analysts_distribution_shape`, `test_intrinsic_value_returns_v_mos_and_inputs`, `test_executives_summary_six_month_net`, `test_peers_include_composite_scores`.
-- [ ] `GET /company/{ticker}/prices|analysts|intrinsic-value|executives|peers` (design §7.2).
-- **Acceptance:** all green; intrinsic-value endpoint returns raw inputs alongside V/MoS (explainability contract).
+- [x] **Test first:** per-endpoint contract tests: `test_prices_range_bounded`, `test_analysts_distribution_shape`, `test_intrinsic_value_returns_v_mos_and_inputs`, `test_executives_summary_six_month_net`, `test_peers_include_composite_scores`.
+- [x] `GET /company/{ticker}/prices|analysts|intrinsic-value|executives|peers` (design §7.2). *(`app/api/company_detail.py`: prices bounded 1–365 days oldest-first; analysts latest snapshot + five-bucket distribution; intrinsic-value returns V/MoS **plus raw inputs** (eps/growth_g/bond_yield_y); executives + six-month insider net (buys/sells/net shares); peers = same-sector active names from the latest run, best score first, self excluded. Missing data N/A with reason everywhere.)*
+- **Acceptance:** all green; intrinsic-value endpoint returns raw inputs alongside V/MoS (explainability contract). *(Verified: 11 API tests green. 402 tests, mypy strict clean, ruff clean.)*
 
 ### P5.3 `[code]` Score breakdown + analysis APIs
 

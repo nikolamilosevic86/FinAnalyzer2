@@ -9,7 +9,13 @@ from typing import cast
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import admin_router, company_router, ranking_router, sentiment_router
+from app.api import (
+    admin_router,
+    company_detail_router,
+    company_router,
+    ranking_router,
+    sentiment_router,
+)
 from app.core.config import Settings, get_settings
 from app.core.errors import CorrelationIdMiddleware, install_error_handlers
 from app.core.logging import configure_logging, get_logger
@@ -81,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(ranking_router)
     app.include_router(sentiment_router)
     app.include_router(company_router)
+    app.include_router(company_detail_router)
 
     return app
 

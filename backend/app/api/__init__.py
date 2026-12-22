@@ -2,7 +2,14 @@
 
 from app.api.admin import router as admin_router
 from app.api.company import router as company_router
+from app.api.company_detail import router as company_detail_router
 from app.api.ranking import router as ranking_router
 from app.api.sentiment import router as sentiment_router
 
-__all__ = ["admin_router", "company_router", "ranking_router", "sentiment_router"]
+__all__ = [
+    "admin_router",
+    "company_detail_router",
+    "company_router",
+    "ranking_router",
+    "sentiment_router",
+]
