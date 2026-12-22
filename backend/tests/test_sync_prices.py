@@ -1,0 +1,138 @@
+"""Price sync job tests (P1.1).
+
+The sync upserts provider prices into ``price_daily``, computes derived
+indicators, isolates per-ticker failures, and is idempotent on re-run.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from app.db.models import Company, PriceDaily
+from app.sync.prices import PriceSyncError, sync_prices
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+
+class FlakyProvider:
+    """Provider returning prices for some tickers, failing for others."""
+
+    name = "flaky"
+
+    def __init__(self, ok: list[str], broken: list[str]) -> None:
+        self._ok = set(ok)
+        self._broken = set(broken)
+
+    async def get_prices(self, ticker: str) -> list[dict[str, Any]]:
+        if ticker in self._broken:
+            raise PriceSyncError(f"{self.name}: upstream failure for {ticker}")
+        if ticker not in self._ok:
+            from app.ingestion.base import NoDataError
+
+            raise NoDataError(f"{self.name}: no data for {ticker}")
+        return [
+            {
+                "ticker": ticker,
+                "date": "2026-12-17",
+                "open": Decimal("100"),
+                "high": Decimal("102"),
+                "low": Decimal("99"),
+                "close": Decimal("101"),
+                "adj_close": Decimal("100.8"),
+                "volume": 1_000_000,
+            },
+            {
+                "ticker": ticker,
+                "date": "2026-12-18",
+                "open": Decimal("101"),
+                "high": Decimal("103"),
+                "low": Decimal("100"),
+                "close": Decimal("102.5"),
+                "adj_close": Decimal("102.3"),
+                "volume": 1_200_000,
+            },
+        ]
+
+
+async def _seed_companies(session: AsyncSession, tickers: list[str]) -> None:
+    for ticker in tickers:
+        session.add(Company(ticker=ticker, name=ticker, currency="USD"))
+    await session.commit()
+
+
+async def test_price_sync_upserts_rows(db_session: AsyncSession) -> None:
+    """Provider rows land in price_daily for the requested tickers."""
+    await _seed_companies(db_session, ["AAPL"])
+    result = await sync_prices(db_session, FlakyProvider(ok=["AAPL"], broken=[]), ["AAPL"])
+
+    assert result.succeeded == ["AAPL"]
+    assert result.failed == {}
+    count = await db_session.scalar(
+        select(func.count()).select_from(PriceDaily).where(PriceDaily.ticker == "AAPL")
+    )
+    assert count == 2
+
+
+async def test_price_sync_is_idempotent(db_session: AsyncSession) -> None:
+    """Re-running the sync does not duplicate rows."""
+    await _seed_companies(db_session, ["AAPL"])
+    provider = FlakyProvider(ok=["AAPL"], broken=[])
+    await sync_prices(db_session, provider, ["AAPL"])
+    await sync_prices(db_session, provider, ["AAPL"])
+
+    count = await db_session.scalar(
+        select(func.count()).select_from(PriceDaily).where(PriceDaily.ticker == "AAPL")
+    )
+    assert count == 2
+
+
+async def test_partial_failure_does_not_block_other_tickers(
+    db_session: AsyncSession,
+) -> None:
+    """One broken ticker does not prevent the others from syncing."""
+    tickers = ["AAPL", "BAD", "MSFT"]
+    await _seed_companies(db_session, tickers)
+    result = await sync_prices(
+        db_session, FlakyProvider(ok=["AAPL", "MSFT"], broken=["BAD"]), tickers
+    )
+
+    assert result.succeeded == ["AAPL", "MSFT"]
+    assert set(result.failed) == {"BAD"}
+    for ticker in ("AAPL", "MSFT"):
+        count = await db_session.scalar(
+            select(func.count()).select_from(PriceDaily).where(PriceDaily.ticker == ticker)
+        )
+        assert count == 2
+    bad_count = await db_session.scalar(
+        select(func.count()).select_from(PriceDaily).where(PriceDaily.ticker == "BAD")
+    )
+    assert bad_count == 0
+
+
+async def test_sync_skips_unknown_tickers(db_session: AsyncSession) -> None:
+    """Tickers without a company row are skipped (FK integrity)."""
+    result = await sync_prices(db_session, FlakyProvider(ok=["ORPHAN"], broken=[]), ["ORPHAN"])
+    assert result.succeeded == []
+    assert "ORPHAN" in result.failed
+
+
+async def test_sync_returns_derived_indicators(db_session: AsyncSession) -> None:
+    """The sync result carries derived indicators per ticker."""
+    await _seed_companies(db_session, ["AAPL"])
+    result = await sync_prices(db_session, FlakyProvider(ok=["AAPL"], broken=[]), ["AAPL"])
+
+    indicators = result.indicators["AAPL"]
+    assert indicators["sma50"] is None  # 2 bars < 50
+    assert indicators["high_52w"] == Decimal("103")
+    assert indicators["low_52w"] == Decimal("99")
+    assert indicators["momentum_6m"] is None
+    assert indicators["momentum_12m"] is None
+    assert indicators["vol_1y"] is None
+
+
+def test_price_sync_error_is_typed() -> None:
+    """PriceSyncError is a distinct, typed failure."""
+    with pytest.raises(PriceSyncError):
+        raise PriceSyncError("boom")
