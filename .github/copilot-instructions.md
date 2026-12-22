@@ -1,6 +1,6 @@
 # FinAnalyzer 2 — Agent Working Agreement
 
-Project source of truth: `design/product-design.md` (product design, data architecture, methodology, decisions log §11).
+Project documentation: the linked series under `docs/` (start at `docs/index.md`) — user guide, architecture, data sources, methodology, ML/NLP pipeline, API reference, operations, decisions log, glossary. The original monolithic design document `design/product-design.md` remains as the historical design narrative; when the two disagree, `docs/` wins and the design doc should be updated to match.
 Stack: **Python 3.12 / FastAPI** backend (`backend/`), **React 18 + TypeScript / HeroUI** frontend (`frontend/`), PostgreSQL, **Podman** containers.
 Locked decisions (2026-12-21): free-tier data only; rule-based narratives (optional free NVIDIA NIM behind a feature flag); **no auth in v1**; universe = US screen + Euro Stoxx 50 + DAX; CLI-only backtests; Podman deployment.
 
@@ -118,7 +118,7 @@ Every change ships **both** kinds of documentation in the same PR/commit as the 
 
 - Docstrings on all public Python/TS symbols (see §3) — this is the baseline, not optional.
 - New/changed REST endpoints: the OpenAPI schema is generated from Pydantic models — keep request/response models complete with `Field(description=...)` so `/docs` is self-explanatory.
-- Architecture-level decisions (new provider, new pillar, schema change, new service): add a short entry to `docs/` (or update the relevant section of `design/product-design.md`) covering **what, why, alternatives considered**.
+- Architecture-level decisions (new provider, new pillar, schema change, new service): add a short entry to `docs/decisions.md` covering **what, why, alternatives considered**, and update the affected topic doc (`docs/architecture.md`, `docs/data-sources.md`, …) in the same change.
 - DB schema changes: Alembic migration with an up/down and a comment explaining the change.
 - New config/env vars: documented in `.env.example` with a one-line comment.
 - Update `README.md` when adding a developer-facing capability (new command, new job, new test suite).
@@ -129,7 +129,7 @@ User-facing features are not complete until a non-technical user can understand 
 
 - Every score, chart, metric, and wizard parameter gets a **"How to read this" explanation** via the shared help component (`HowToRead` popover/tooltip, design doc §4.5). Help copy lives in one central module (`frontend/src/content/help.ts`) — never inline per-screen strings, so copy is reviewable and consistent.
 - New views/sections update the in-app guide: the onboarding callouts and any relevant empty states (design doc §4.5) must mention the feature.
-- Substantial features (Portfolio Builder, Compare, scoring pillars) also get a page in the in-app documentation section (Help/Docs view in the frontend), written in plain language: what it shows, how to interpret it, what its limitations are. Financial terms follow the glossary in `design/product-design.md` §12.1 — link or reuse those definitions rather than re-inventing.
+- Substantial features (Portfolio Builder, Compare, scoring pillars) also get a page in the in-app documentation section (Help/Docs view in the frontend), written in plain language: what it shows, how to interpret it, what its limitations are. Financial terms follow the glossary in `docs/glossary.md` — link or reuse those definitions rather than re-inventing.
 - **Narratives are rule-based by default** (design doc §7.4): narrative text comes from the deterministic template engine, is golden-file tested like scoring math, and uses hedged phrasing ("model estimates", "historically") — never predictions or advice. The optional NVIDIA NIM polish (`NARRATIVE_LLM_ENABLED`, default off) must fall back to the rule-based text on any failure and is always labeled "AI-polished, not financial advice". Never introduce OpenAI/Azure/Anthropic dependencies.
 - Tone per design doc §4.5: numbers first, plain language, jargon only with an inline tooltip, hedged claims ("model estimates", "historically") — never predictions or advice.
 - User docs are code-reviewed for accuracy like code: if the UI changes and the help copy no longer matches, that's a bug.

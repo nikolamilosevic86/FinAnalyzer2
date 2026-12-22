@@ -1,0 +1,98 @@
+# API Reference
+
+← [Documentation index](index.md) · Related: [Architecture](architecture.md) · [User guide](user-guide.md)
+
+All endpoints live under `/api/v1` (except health). Interactive OpenAPI docs are served at `/docs` on the API origin (default `http://localhost:8001/docs`). Request/response schemas are generated from Pydantic v2 models with `Field(description=...)`, so `/docs` is self-explanatory.
+
+## 1. Endpoints
+
+### Health
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/healthz` | Liveness probe (no auth, no DB) |
+
+### Universe & ranking
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/universe?index=sp500\|europe\|all&tickers=A,B,C` | Tickers + metadata; `tickers=` filters to an explicit list (powers the watchlist universe) |
+| GET | `/ranking?universe=&sector=&min_score=&sort=&page=&page_size=` | Ranked rows (score, pillars, freshness). Pagination + filtering server-side; ETag caching |
+
+### Company
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/company/{ticker}` | Profile, fundamentals, price meta |
+| GET | `/company/{ticker}/prices?range=1y` | OHLCV series |
+| GET | `/company/{ticker}/news?limit=&window=` | News + sentiment + aspects |
+| GET | `/company/{ticker}/sentiment-series?window=90d` | Daily sentiment aggregates |
+| GET | `/company/{ticker}/analysts` | Consensus, distribution, targets |
+| GET | `/company/{ticker}/intrinsic-value` | Graham V, margin of safety, inputs |
+| GET | `/company/{ticker}/executives` | Officers + insider tx summary |
+| GET | `/company/{ticker}/peers` | Peer tickers + their composite scores |
+| GET | `/company/{ticker}/score-breakdown` | Pillar inputs, percentiles, model outputs |
+| GET | `/company/{ticker}/analysis` | Short/long-term structured analysis + narrative |
+
+### Portfolio
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/portfolio/optimize` | Params → weights, metrics, frontier, explanation payload |
+| GET | `/portfolio` | List of saved portfolios |
+| GET | `/portfolio/{id}` | Saved portfolio + holdings + metrics |
+| GET | `/portfolio/{id}/frontier` | Efficient frontier points |
+
+### Compare
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/compare?tickers=A,B,C` | Side-by-side metrics for 2–4 tickers |
+
+### Admin
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/admin/refresh?scope=prices\|fundamentals\|news\|scores` | Trigger job (auth) |
+| GET | `/admin/health` | Provider health, job status, freshness |
+| GET | `/admin/providers` | Per-provider/domain status, contract-test results, circuit-breaker state |
+| POST | `/admin/providers/{name}/test` | Run contract test for one provider (auth) |
+
+## 2. Input validation
+
+Every external input is validated at the boundary with Pydantic v2 models (types, ranges, enums):
+
+- Query params like `ticker`, `page`, `window` are typed and bounded (e.g., `window` capped to allowed values, `page_size` ≤ 200).
+- `ticker` route params are validated against the universe before use.
+- Invalid input returns RFC 7807 problem+json with field-level detail — never a raw 500.
+
+## 3. Error contract (RFC 7807)
+
+All non-2xx responses return `application/problem+json`:
+
+```json
+{
+  "type": "https://finanalyzer2.dev/errors/provider-unavailable",
+  "title": "Data source temporarily unavailable",
+  "detail": "Price data for NVDA is temporarily unavailable. Last synced data is shown.",
+  "status": 503,
+  "correlation_id": "01JGQ9..."
+}
+```
+
+- `detail` is user-safe plain language (no stack traces, provider internals, or SQL); machine-readable `type` lets the frontend map error classes to presentation without string-matching messages.
+- Every response (success and error) carries an `X-Correlation-ID` set by middleware; the structured logger emits the same ID — a user-reported `correlation_id` pinpoints the exact server log line.
+- Typed exception hierarchy (`ProviderError`, `NoDataError`, `ValidationError`, `ScoringError`, …) maps 1:1 to problem `type`s via FastAPI exception handlers — handlers never leak internals by default.
+
+## 4. Security posture
+
+- **No auth in v1** (single-user, localhost-bound deployment). `/admin/*` routes go through a shared `require_admin` dependency (currently a no-op that binds to localhost) so an auth token can be added later **without touching handlers**.
+- The API binds to localhost by default — never `0.0.0.0`.
+- CORS is locked to the frontend origin, never `*`.
+- Secrets only via environment variables; never logged, never in error messages.
+
+## 5. Related documents
+
+- [Architecture](architecture.md) — how the API layer is structured
+- [Data sources](data-sources.md) — what backs each endpoint
+- [Operations](operations.md) — ports, env vars, and how to run it

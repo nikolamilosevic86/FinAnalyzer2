@@ -1,0 +1,50 @@
+# Decisions & Risks
+
+← [Documentation index](index.md) · Related: [Architecture](architecture.md) · [Methodology](methodology.md)
+
+## 1. Decisions log
+
+All previously open questions were decided on 2026-12-21. Recorded so implementation has no ambiguity:
+
+| # | Decision | Choice | Consequence |
+|---|----------|--------|-------------|
+| 1 | Paid data provider | **Free tier only** | 4 h refresh budget; FMP documented as future upgrade path only |
+| 2 | LLM for narratives | **Rule-based by default; optional free NVIDIA NIM** (build.nvidia.com) behind a feature flag | Deterministic template engine is the primary path; NIM is polish-only, rate-limited, fallback-safe |
+| 3 | Auth | **None in v1** | Localhost binding, auth-ready `/admin` dependency, no user accounts |
+| 4 | Universe | **Nasdaq + NYSE + AMEX screen + Euro Stoxx 50 + DAX** (US + European large caps, ~3,100 names) | Per-domain European sourcing paths, reporting-currency column, FX display conversion, currency-aware liquidity floor; FX trading still out of scope |
+| 5 | News history depth | **1 year backfill** (90 days is the minimum viable window) | One-time Finnhub backfill for US names; GDELT remains the longer-history fallback |
+| 6 | Backtest UI | **CLI only** (permanent for v1) | Validation harness stays a script |
+| 7 | Risk-profile calibration | **Keep reasonable defaults** (γ = 8/4/2/1, target vols 10/15/20%) | Recalibration possible later via the backtest harness |
+| 8 | Deployment | **Podman** (rootless, daemonless), installed as part of setup | `podman-compose` runs the full stack |
+
+## 2. Risks & mitigations
+
+| Risk | Impact | Mitigation |
+|------|--------|------------|
+| Yahoo Finance endpoints break/change (known issue from the original tool; yfinance currently has broken analyst and quarterly-financials endpoints) | Data outage | ProviderChain with multiple providers; nightly contract tests; response validation against error-as-data; cached last-good data with staleness flags |
+| Rate limiting at free data sources | Slow/incomplete refresh | Token-bucket limiter sized to documented limits; chunked schedules; incremental syncs; EDGAR bulk downloads instead of per-ticker calls; optional paid provider keys |
+| Free-tier licensing drift (Finnhub/yfinance terms change) | Forced re-architecture | Provider abstraction isolates vendors behind one interface; licensing tracked; paid FMP tier is a drop-in replacement |
+| Survivorship/look-ahead bias in ML training | Overstated model quality | Point-in-time feature discipline, walk-forward CV, honest validation harness, documented limitations |
+| Sentiment models misread financial text | Wrong pillar signal | Financial-domain model (FinBERT), aspect-level review, neutral band, low-coverage flag instead of fabricated scores |
+| Narrative overreach (rule-based text reads more confident than the data warrants) | Misleading content | Templates use hedged phrasing ("model estimates", "historically"); numbers injected only from the grounding payload; golden-file tests pin template output; visible "not financial advice" tag; optional NIM polish validated against the same payload before display |
+| Correlated pillars over-concentrate the ranking | Misleading composite | Backtest harness with IC/decile analysis; weight presets; pillar decomposition shown so users can discount |
+| ~3,100-ticker UI performance | Janky table | Virtualization, server-side pagination/filtering, ETag caching |
+| Free analyst data coverage gaps | Missing pillar | Re-normalization over available pillars; breadth flags; graceful degradation of the Analysts pillar; optional paid provider |
+| Cross-source data conflicts (e.g., yfinance vs EDGAR fundamentals disagree) | Inconsistent scores shown to user | Single canonical source per domain; provenance stored per row; reconciliation check in scoring run flags >5% divergence between sources for the same metric |
+| MPT optimizer instability (noisy μ/Σ → extreme or meaningless weights) | Portfolio looks precise but is estimation-error-driven | Ledoit–Wolf shrinkage; weight caps + sector caps; N ≤ 50; score-implied return blending; mandatory caveats block and risk-contribution disclosure |
+| Users over-trust scores (automation bias) | Decisions anchored on a single number | Confidence badges (pillar coverage), "how to read" help everywhere, model disagreement shown, mandatory caveats, risk band on the first screen |
+
+## 3. Non-goals (v1)
+
+- Intraday/real-time trading signals, order execution, brokerage integration, or automated rebalancing. (Portfolio *construction* via Modern Portfolio Theory is in scope, but the app never places trades.)
+- Options, fixed income, or crypto. (FX *conversion for display* is in scope for European names; FX trading is not.)
+- Backtesting UI — the backtest harness is CLI-only, permanently for v1.
+- Multi-user accounts, entitlements, authentication, or payment — single-user, localhost-bound deployment in v1.
+- Hosted LLM services (OpenAI/Azure/Anthropic) — narratives are rule-based by default; the only optional LLM is a free NVIDIA NIM endpoint.
+- Tax or regulatory reporting.
+
+## 4. Related documents
+
+- [Architecture](architecture.md) — the system these decisions shaped
+- [Data sources](data-sources.md) — provider constraints behind decisions 1 and 4
+- [ML & NLP pipeline](ml-pipeline.md) — the narrative engine behind decision 2

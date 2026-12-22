@@ -71,16 +71,16 @@ Every non-2xx response is RFC 7807 `application/problem+json` with a stable `typ
 | Data | PostgreSQL, SEC EDGAR (XBRL bulk), Finnhub, yfinance — **free tiers only** |
 | Deployment | **Podman** (rootless containers), `podman-compose` |
 
-Data sources were verified for free-tier stability as of 2026-12-21 — see the [design document](design/product-design.md) §5.1 for the per-domain sourcing strategy, rate-limit math, and known-broken endpoints.
+Data sources were verified for free-tier stability as of 2026-12-21 — see [Data sources & pipeline](docs/data-sources.md) for the per-domain sourcing strategy, rate-limit math, and known-broken endpoints.
 
 ## Repository layout
 
 ```
-design/               Product design document (source of truth)
-docs/                 Implementation plan (trackable tasks)
+docs/                 Documentation series (start at docs/index.md)
+design/               Original monolithic product design document (historical)
 .github/              Copilot agent instructions (TDD, security, standards, docs)
-backend/              FastAPI application + ingestion/scoring (see design §7.2)
-frontend/             React application (app shell lands in P2.12)
+backend/              FastAPI application + ingestion/scoring (see docs/architecture.md)
+frontend/             React application (see docs/architecture.md)
 deploy/               podman-compose stack (postgres 5433, api 8001, frontend 8080)
 ```
 
@@ -164,8 +164,22 @@ CI enforces lint, typecheck, tests, and the ≥ 70% coverage gate on both sides 
 
 ## Documentation
 
-- **[docs/implementation-plan.md](docs/implementation-plan.md)** — the trackable implementation plan: phased tasks with acceptance criteria, TDD requirements, and checkboxes for progress tracking.
-- **[design/product-design.md](design/product-design.md)** — the complete product design: goals, UX specification, data architecture, ranking methodology, system architecture, ML/NLP detail, milestones, risks, and the decisions log.
+The documentation is a linked series of topic files — start at **[docs/index.md](docs/index.md)**:
+
+| Document | Covers |
+|---|---|
+| [User guide](docs/user-guide.md) | How to use every feature of the app |
+| [Architecture](docs/architecture.md) | System components, module layout, error contract, tech decisions |
+| [Data sources & pipeline](docs/data-sources.md) | Providers, rate limits, contract tests, storage schema, ingestion jobs |
+| [Ranking methodology](docs/methodology.md) | The six scoring pillars, composite formula, grades, validation harness |
+| [ML & NLP pipeline](docs/ml-pipeline.md) | Feature store, model lifecycle, sentiment models, narrative engine |
+| [API reference](docs/api.md) | REST endpoints, RFC 7807 errors, correlation IDs |
+| [Operations](docs/operations.md) | Deployment, configuration, scheduled jobs, admin, troubleshooting |
+| [Decisions & risks](docs/decisions.md) | Locked decisions log and risk register |
+| [Glossary & references](docs/glossary.md) | Financial/technical terms, academic references, disclaimer |
+
+Historical references: [docs/implementation-plan.md](docs/implementation-plan.md) (the completed P0–P6 implementation plan) and [design/product-design.md](design/product-design.md) (the original monolithic design document).
+
 - **[.github/copilot-instructions.md](.github/copilot-instructions.md)** — the working agreement for AI-assisted development on this repo: mandatory TDD, OWASP-aligned secure coding, per-language standards, and the rule that every change ships both technical and in-app user documentation.
 
 ## License

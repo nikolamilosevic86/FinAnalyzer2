@@ -1,0 +1,135 @@
+# Operations Guide
+
+← [Documentation index](index.md) · Related: [Architecture](architecture.md) · [Data sources](data-sources.md)
+
+How to run, configure, and operate FinAnalyzer 2.
+
+## 1. Prerequisites
+
+- **Podman** (rootless, daemonless — preferred over Docker) with `podman-compose`.
+- API keys (all optional but recommended):
+  - `FINNHUB_API_KEY` — free from [finnhub.io](https://finnhub.io); unlocks US news, analyst recommendations, insiders, earnings calendar, peers.
+  - `FRED_API_KEY` — free from [fred.stlouisfed.org](https://fred.stlouisfed.org); required for the Graham intrinsic-value pillar (AAA bond yield).
+  - `NIM_API_KEY` — free from [build.nvidia.com](https://build.nvidia.com); only needed if you enable LLM narrative polish (off by default).
+
+## 2. Quick start
+
+```bash
+# 1. Configure
+cp .env.example .env
+# edit .env — add your API keys
+
+# 2. Run the stack
+podman-compose -f deploy/podman-compose.yaml up -d
+
+# 3. Open
+#    Frontend:  http://localhost:8080
+#    API:       http://localhost:8001  (docs at /docs)
+#    Postgres:  localhost:5433
+```
+
+> **Note:** `podman-compose up` does **not** recreate already-running containers after an image rebuild. After changing code, `podman-compose down` (or stop/rm the containers) then `up -d` again.
+
+## 3. Configuration (env vars)
+
+All configuration is via environment variables / `.env` (gitignored). See `.env.example` for the full annotated list. Key variables:
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `DATABASE_URL` | Postgres connection string | compose-provided |
+| `FINNHUB_API_KEY` | Finnhub free-tier access | unset (US news/analysts degraded) |
+| `FRED_API_KEY` | FRED AAA bond yield (Graham pillar) | unset (Graham pillar N/A) |
+| `NARRATIVE_LLM_ENABLED` | Enable optional NVIDIA NIM narrative polish | `false` |
+| `NIM_API_KEY` | NVIDIA NIM key (only when the flag is on) | unset |
+| `CORS_ORIGINS` | Allowed frontend origin | frontend compose URL |
+
+Secrets only via env — never hardcoded, never logged.
+
+## 4. Scheduled jobs
+
+The backend runs these jobs internally (APScheduler + Postgres-backed queue):
+
+| Job | Cadence | What it does |
+|---|---|---|
+| Universe refresh | Weekly | Rebuild ticker list from EDGAR + index constituents |
+| Price sync | Daily post-close | OHLCV for all tickers + derived indicators |
+| Fundamentals sync | Daily, chunked | yfinance snapshots + EDGAR bulk statements |
+| News sync | Hourly (US) / 4-hourly (EU) | Finnhub / yfinance news, dedup, enqueue scoring |
+| Sentiment scoring | Continuous worker | FinBERT + ABSA on new items |
+| Analyst & executives sync | Daily/weekly | Ratings, targets, insiders, officers |
+| Scoring run | Daily after data syncs | All pillar scores + composite, publish run |
+| Narrative generation | On-demand + nightly top 100 | Rule-based narratives (+ optional NIM batch) |
+| Canary probes | Every 15 min | One lightweight request per provider/domain; opens circuit breakers on repeated failures |
+
+All jobs are idempotent (upsert-based) and safe to re-run. Full job descriptions: [Data sources §9](data-sources.md#9-ingestion-pipeline).
+
+## 5. Admin endpoints
+
+`/admin/*` routes are guarded by a shared dependency (no-op in v1 — the app is single-user and localhost-bound; an auth token can be added later without touching handlers):
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /admin/refresh?scope=prices\|fundamentals\|news\|scores` | Trigger a job manually |
+| `GET /admin/health` | Provider health, job status, freshness |
+| `GET /admin/providers` | Per-provider/domain status, contract-test results, circuit-breaker state |
+| `POST /admin/providers/{name}/test` | Run the contract test for one provider |
+
+## 6. Freshness & staleness
+
+Per-domain staleness thresholds (flagged amber at 1×, red at 2×):
+
+| Domain | Threshold |
+|---|---|
+| Prices | > 1 trading day |
+| News | > 24 h |
+| Analyst data | > 7 days |
+| Fundamentals | > 7 days |
+| Statements | > 100 days (quarterly cycle) |
+
+The dashboard shows a freshness banner with per-domain "as of" dates; every data panel shows its own "as of" date.
+
+## 7. Database migrations
+
+Schema changes ship as Alembic migrations (each with up/down and a comment):
+
+```bash
+cd backend
+.venv/bin/alembic upgrade head      # apply
+.venv/bin/alembic downgrade -1      # roll back one
+```
+
+## 8. Development workflow
+
+```bash
+# Backend (from backend/)
+.venv/bin/pytest                    # full suite (unit + api + golden)
+.venv/bin/pytest tests/unit -x      # fast subset
+.venv/bin/ruff check . && .venv/bin/ruff format --check .
+.venv/bin/mypy app
+
+# Frontend (from frontend/)
+npm ci --legacy-peer-deps
+npm test
+npm run lint && npx tsc -b
+
+# Playwright smoke (frontend e2e)
+npx playwright test
+```
+
+CI runs all of this on every push: backend (ruff, mypy strict, pytest with ≥ 70% coverage, Postgres service) and frontend (eslint, tsc, vitest with coverage).
+
+## 9. Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Ranking rows show `N/A` scores | Scoring run hasn't published yet, or > 3 pillars missing | Check `GET /admin/health`; trigger `POST /admin/refresh?scope=scores` |
+| Graham intrinsic value N/A | `FRED_API_KEY` missing | Add the key, restart the api + worker containers |
+| No news for European tickers | Expected without Finnhub (EU routes via yfinance) | Verify worker logs; news sync for EU runs 4-hourly |
+| Provider outage banner | Circuit breaker open after repeated failures | Check `GET /admin/providers`; the chain falls back automatically; `[Retry]` re-fetches |
+| Containers running old code after rebuild | `podman-compose up` doesn't recreate | `podman-compose down && podman-compose -f deploy/podman-compose.yaml up -d` |
+
+## 10. Related documents
+
+- [Architecture](architecture.md) — what each container runs
+- [Data sources](data-sources.md) — provider limits, licensing, job details
+- [API reference](api.md) — endpoint details
