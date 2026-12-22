@@ -366,9 +366,9 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ### P6.1 `[code]` Rule-based narrative engine (design §7.4)
 
-- [ ] **Test first:** `test_same_input_same_output` (determinism), `test_quality_strength_template_selected`, `test_valuation_concern_template_selected`, `test_hedged_phrasing_enforced` (no "will rise"/"buy now" patterns), `test_numbers_in_output_exist_in_payload` (grounding check), golden-file tests pinning full narratives for fixture inputs.
-- [ ] `services/narrative_service.py`: template + conditional-rule library over structured data; output schema `{short_term, long_term, risks[], confidence}`.
-- **Acceptance:** golden files committed; grounding validator rejects any number not in the payload; zero external calls.
+- [x] **Test first:** `test_same_input_same_output` (determinism), `test_quality_strength_template_selected`, `test_valuation_concern_template_selected`, `test_hedged_phrasing_enforced` (no "will rise"/"buy now" patterns), `test_numbers_in_output_exist_in_payload` (grounding check), golden-file tests pinning full narratives for fixture inputs. *(13 tests in `tests/unit/test_narrative.py`, including golden files for the full and minimal payloads, the confidence-coverage mapping, the disagreement-not-averaged rule, and the grounding validator's reject/accept paths.)*
+- [x] `services/narrative_service.py`: template + conditional-rule library over structured data; output schema `{short_term, long_term, risks[], confidence}`. *(`app/nlp/narrative.py` — pure functions, zero external calls: `_short_term` (earnings catalysts + sentiment bands), `_long_term` (composite + model votes), `_strengths` (pillars ≥ 70), `_risks` (weak Graham/quality, model disagreement, litigation flag), `_confidence_label` (n/6 pillars → high/medium/low). Banned-phrase enforcement and the grounding validator run at build time — a template bug is a build failure, not a shipped violation.)*
+- **Acceptance:** golden files committed; grounding validator rejects any number not in the payload; zero external calls. *(Verified: 13 tests green; 428 backend tests, mypy strict clean, ruff clean.)*
 
 ### P6.2 `[code]` Optional NVIDIA NIM polish 🔒
 
