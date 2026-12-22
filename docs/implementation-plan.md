@@ -302,11 +302,11 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [x] `nlp/aggregate.py`: pillar-4 inputs from scored news. *(Recency weight = 0.5^(age/14d); momentum = 7-day mean − prior-band (8–30d) mean — both bands must have items else None; per-aspect recency-weighted mean polarity; litigation/regulatory negatives raise the risk flag; volume z-score vs the 30-day daily baseline with a 2σ threshold and a spike penalty; pillar = 50% recency + 25% momentum + 15% aspect balance + 10% volume penalty, clamped 0–100; no news → neutral 50 + low-coverage flag.)*
 - **Acceptance:** aggregation golden tests green; low-coverage flag verified. *(Verified: 18 tests green incl. the hand-computed half-life and blend values; 373 tests, 88.47% coverage, mypy strict clean, ruff clean.)*
 
-### P4.5 `[code]` Sentiment APIs
+### P4.5 `[code]` Sentiment APIs ✅
 
-- [ ] **Test first:** `test_news_endpoint_returns_sentiment_and_aspects`, `test_sentiment_series_daily_aggregates`, `test_window_param_bounded`.
-- [ ] `GET /company/{ticker}/news`, `GET /company/{ticker}/sentiment-series`.
-- **Acceptance:** API tests green; series matches manual aggregation on fixture data.
+- [x] **Test first:** `test_news_endpoint_returns_sentiment_and_aspects`, `test_sentiment_series_daily_aggregates`, `test_window_param_bounded`. *(Plus: newest-first ordering, window filtering, unknown-ticker 404 with generic message (no internals leaked), empty feed/series for a known ticker, series matches manual aggregation on the fixture — 11 tests.)*
+- [x] `GET /company/{ticker}/news`, `GET /company/{ticker}/sentiment-series`. *(`app/api/sentiment.py`: feed joins `news_item` + `news_sentiment` newest-first with doc score/label/aspects/model provenance; series aggregates mean sentiment + article count per day, oldest-first; window bounded to 7/30/90/365 (out-of-band → 422, §2 bounded inputs); unknown tickers → 404 "Company not found" (generic, no internals); router wired into the app factory.)*
+- **Acceptance:** API tests green; series matches manual aggregation on fixture data. *(Verified: 11 tests green incl. the manual-aggregation match (two same-day articles at +0.8/+0.6 → daily mean 0.7); 384 tests, 88.27% coverage, mypy strict clean, ruff clean.)*
 
 ### P4.6 `[code]` Frontend: news feed + sentiment chart
 
