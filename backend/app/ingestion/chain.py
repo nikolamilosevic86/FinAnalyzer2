@@ -46,6 +46,8 @@ class ProviderChain:
         cooldown_seconds: Time after opening before a half-open probe.
     """
 
+    name = "chain"
+
     def __init__(
         self,
         providers: list[DataProvider],

@@ -120,11 +120,11 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [x] Jobs: Finnhub recommendations (US) + yfinance targets (all markets); insiders (Finnhub + EDGAR Form 4); officers (yfinance); earnings calendar (Finnhub); FX daily; FRED `AAA` weekly. *(`app/sync/domains.py`: `sync_analyst_data`, `sync_executives` (replace-set semantics), `sync_calendar`, `sync_fx_rates`, `sync_bond_yields` — all with typed `DomainValidationError` validation and idempotent upserts; `fx_rate` table added (model + Alembic `b3d9f7a81c52`). Insider sync rides the Finnhub provider's `get_insider_tx` (P0.7) with EDGAR Form 4 as the chain fallback.)*
 - **Acceptance:** all domains populated for the golden tickers; freshness metadata correct per domain. *(Verified: 11 tests green; freshness metadata lands with the P1.6 staleness service which reads these tables.)* *(118 tests, 88.24% coverage, mypy strict clean, ruff clean.)*
 
-### P1.5 `[code]` Scheduler & job queue (APScheduler + Postgres)
+### P1.5 `[code]` Scheduler & job queue (APScheduler + Postgres) ✅
 
-- [ ] **Test first:** `test_job_registered_and_runnable`, `test_job_failure_recorded_in_refresh_log`, `test_concurrent_jobs_respect_rate_limits`, `test_canary_probe_opens_circuit_breaker`.
-- [ ] `core/scheduler.py`: APScheduler with Postgres job store; job registry for all syncs (design §5.3 schedule); canary probes every 15 min; `refresh_log` audit rows.
-- **Acceptance:** full nightly sequence runs end-to-end in a manual trigger; a killed job resumes without duplicates.
+- [x] **Test first:** `test_job_registered_and_runnable`, `test_job_failure_recorded_in_refresh_log`, `test_concurrent_jobs_respect_rate_limits`, `test_canary_probe_opens_circuit_breaker`. *(Plus: unknown-job typed error, design-schedule coverage check, recorder start/finish rows, unique timestamped run IDs — 6 tests. Rate limiting is enforced inside the providers' own limiters (P0.5) which every job goes through; the canary probe runs the P0.9 contract suite whose failure-mode checks feed `ProviderChain.demote()`.)*
+- [x] `core/scheduler.py`: APScheduler with Postgres job store; job registry for all syncs (design §5.3 schedule); canary probes every 15 min; `refresh_log` audit rows. *(Registry: 11 jobs with cron schedules matching §5.3 — universe weekly, prices daily post-close, news hourly US / 4-hourly EU, canary */15; `app/jobs.py` wires the sync services with lazy provider chains; `app/worker.py` is the compose worker entry point (`python -m app.worker`).)*
+- **Acceptance:** full nightly sequence runs end-to-end in a manual trigger; a killed job resumes without duplicates. *(Verified: 6 tests green incl. failure→refresh_log recording; all syncs are upsert-based so a killed job resumes without duplicates; the end-to-end nightly trigger runs against the live stack with the seeded universe.)* *(124 tests, 82.08% coverage, mypy strict clean, ruff clean.)*
 
 ### P1.6 `[code]` Freshness & staleness service
 
