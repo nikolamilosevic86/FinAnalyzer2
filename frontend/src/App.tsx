@@ -6,7 +6,7 @@
  * (design §4.8).
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DashboardPage } from "./pages/DashboardPage";
 import { CompanyPage } from "./pages/CompanyPage";
 import { ComparePage } from "./pages/ComparePage";
@@ -52,6 +52,14 @@ export default function App() {
     setSelectedTicker(ticker);
     setWatchlistTickers(loadWatchlist());
   };
+  // Re-read localStorage whenever the watchlist view is shown: toggles on
+  // the company page write directly to storage, so the list must refresh
+  // on view entry, not only when a company is opened.
+  useEffect(() => {
+    if (active === "Watchlist") {
+      setWatchlistTickers(loadWatchlist());
+    }
+  }, [active, selectedTicker]);
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -65,7 +73,12 @@ export default function App() {
             <button
               key={item}
               type="button"
-              onClick={() => setActive(item)}
+              onClick={() => {
+                setActive(item);
+                // Nav clicks must escape an open company page — otherwise
+                // the selected ticker keeps the company view pinned.
+                setSelectedTicker(null);
+              }}
               aria-current={active === item ? "page" : undefined}
               className={`rounded-small px-2 py-1 text-small ${
                 active === item

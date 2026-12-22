@@ -11,11 +11,11 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db_session
@@ -35,7 +35,9 @@ class OptimizeRequest(BaseModel):
     """The optimization request body (§4.4 wizard parameters)."""
 
     n_assets: int = Field(default=10, ge=5, le=50, description="Number of names (5–50)")
-    universe: str = Field(default="all", description="all | sp500 | europe")
+    universe: Literal["all", "sp500", "europe"] = Field(
+        default="all", description="all | sp500 | europe"
+    )
     max_weight: float = Field(default=0.25, ge=0.05, le=0.25, description="Per-name cap (5–25%)")
     sector_cap: float = Field(default=0.50, gt=0.0, le=0.50, description="Sector cap (0–50%)")
     min_weight: float = Field(default=0.02, ge=0.0, le=0.10, description="Min-weight floor")
@@ -168,15 +170,20 @@ async def list_portfolios(session: AsyncSession = _DB_SESSION) -> PortfolioListR
     ).scalars()
     summaries: list[PortfolioSummary] = []
     for row in rows:
-        holdings = await session.scalar(
-            select(PortfolioHolding.id).where(PortfolioHolding.portfolio_id == row.portfolio_id)
+        n_holdings = await session.scalar(
+            select(func.count())
+            .select_from(PortfolioHolding)
+            .where(
+                PortfolioHolding.portfolio_id == row.portfolio_id,
+                PortfolioHolding.weight > 0,
+            )
         )
         summaries.append(
             PortfolioSummary(
                 portfolio_id=row.portfolio_id,
                 created_at=row.created_at.isoformat(),
                 universe=row.universe,
-                n_holdings=0 if holdings is None else 1,
+                n_holdings=int(n_holdings or 0),
                 status=row.status,
             )
         )
@@ -208,10 +215,10 @@ async def get_portfolio(
     binding: list[str] | None = None
     if metrics is not None:
         metric_dict = {
-            "exp_return": float(metrics.exp_return or 0.0),
-            "exp_vol": float(metrics.exp_vol or 0.0),
-            "sharpe": float(metrics.sharpe or 0.0),
-            "effective_n": float(metrics.effective_n or 0.0),
+            "exp_return": float(metrics.exp_return) if metrics.exp_return is not None else 0.0,
+            "exp_vol": float(metrics.exp_vol) if metrics.exp_vol is not None else 0.0,
+            "sharpe": float(metrics.sharpe) if metrics.sharpe is not None else 0.0,
+            "effective_n": (float(metrics.effective_n) if metrics.effective_n is not None else 0.0),
         }
         payload = metrics.binding_constraints_json or {}
         binding = payload.get("binding")

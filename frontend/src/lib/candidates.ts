@@ -25,14 +25,22 @@ export function loadCandidates(): string[] {
 /** Add a ticker; returns the updated list. */
 export function addCandidate(ticker: string): string[] {
   const next = [...new Set([...loadCandidates(), ticker.toUpperCase()])].sort();
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Storage unavailable (private mode / quota): keep the in-memory list.
+  }
   return next;
 }
 
 /** Remove a ticker; returns the updated list. */
 export function removeCandidate(ticker: string): string[] {
   const next = loadCandidates().filter((t) => t !== ticker.toUpperCase());
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Storage unavailable: keep the in-memory list.
+  }
   return next;
 }
 

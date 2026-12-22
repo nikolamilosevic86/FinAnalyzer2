@@ -31,15 +31,23 @@ function buildQuery(params: RankingParams): string {
 
 /**
  * Fetch the ranked dashboard for the latest published run.
+ *
+ * ``enabled: false`` skips the query entirely — used by the watchlist
+ * view so an explicitly empty filter renders the empty state without
+ * fetching the unfiltered universe.
  */
-export function useRanking(params: RankingParams = {}): UseQueryResult<RankingResponse> {
+export function useRanking(
+  params: RankingParams & { enabled?: boolean } = {},
+): UseQueryResult<RankingResponse> {
+  const { enabled = true, ...rest } = params;
   return useQuery({
-    queryKey: ["ranking", params],
+    queryKey: ["ranking", rest],
     queryFn: async () => {
       const response = await fetchWithRetry(
-        `/api/v1/ranking${buildQuery(params)}`,
+        `/api/v1/ranking${buildQuery(rest)}`,
       );
       return (await response.json()) as RankingResponse;
     },
+    enabled,
   });
 }

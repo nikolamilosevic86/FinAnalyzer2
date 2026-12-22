@@ -55,6 +55,14 @@ function bestTickerFor(
   metric: string,
   rows: CompareRow[],
 ): string | null {
+  // Market caps in mixed-currency comparisons are not comparable without
+  // FX — suppress the "best" chip rather than mis-rank (§5.1.5).
+  if (metric === "market_cap") {
+    const currencies = new Set(rows.map((row) => row.currency));
+    if (currencies.size > 1) {
+      return null;
+    }
+  }
   const values = rows
     .map((row) => ({
       ticker: row.ticker,
@@ -70,9 +78,9 @@ function bestTickerFor(
   ).ticker;
 }
 
-function formatMetric(metric: string, value: number): string {
+function formatMetric(metric: string, value: number, currency: string): string {
   if (metric === "market_cap") {
-    return formatCurrencyCompact(value, "USD");
+    return formatCurrencyCompact(value, currency);
   }
   if (metric === "dividend_yield") {
     return `${(value * 100).toFixed(1)}%`;
@@ -194,7 +202,7 @@ export function ComparePage({ initialTickers = [] }: ComparePageProps) {
                             <span className="text-default-400">N/A</span>
                           ) : (
                             <span className="inline-flex items-center gap-1">
-                              {formatMetric(metric.metric, value)}
+                              {formatMetric(metric.metric, value, row.currency)}
                               {isBest && (
                                 <span className="rounded-small bg-success-100 px-1.5 py-0.5 text-tiny font-medium text-success-700">
                                   best

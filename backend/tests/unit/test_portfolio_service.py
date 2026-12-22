@@ -1,0 +1,104 @@
+"""Unit tests for the portfolio service's data plumbing (review fixes).
+
+``_price_matrix`` must return an **(assets, observations)** matrix — the
+caller indexes rows by asset position and feeds ``matrix.T`` to the
+Ledoit–Wolf estimator. A transposed matrix silently computes μ/covariance
+from the wrong axis (days instead of tickers) whenever observations exceed
+assets, and raises IndexError otherwise.
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import TYPE_CHECKING
+
+import numpy as np
+from app.db.models import Company, PriceDaily
+from app.portfolio.service import _price_matrix
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+
+async def _seed_prices(session: AsyncSession, tickers: list[float]) -> None:
+    """Seed one company per entry; adj_close follows the entry's level."""
+    base = date.today()
+    for i, level in enumerate(tickers):
+        ticker = f"T{i}"
+        session.add(Company(ticker=ticker, name=f"N{i}", currency="USD"))
+        for offset in range(30):
+            day = base - timedelta(days=offset)
+            # Distinct per-ticker series: level grows with i, slope with i.
+            close = Decimal(str(level + offset * i * 0.5))
+            session.add(
+                PriceDaily(
+                    ticker=ticker,
+                    date=day,
+                    open=close,
+                    high=close,
+                    low=close,
+                    close=close,
+                    adj_close=close,
+                    volume=1_000_000,
+                )
+            )
+    await session.commit()
+
+
+async def test_price_matrix_rows_are_assets_not_days(db_session: AsyncSession) -> None:
+    """Row means of the returned matrix are per-TICKER return means.
+
+    Regression: the matrix was returned transposed (observations × assets),
+    so the caller's per-asset row indexing actually selected days — the
+    optimizer computed μ and covariance from the wrong axis entirely.
+    """
+    await _seed_prices(db_session, [100.0, 200.0, 300.0])
+    matrix, kept = await _price_matrix(db_session, ["T0", "T1", "T2"])
+    assert kept == ["T0", "T1", "T2"]
+    assert matrix.shape == (3, 29)  # (assets, observations)
+
+    # Hand-computed per-ticker mean daily returns.
+    expected: list[float] = []
+    for i, level in enumerate([100.0, 200.0, 300.0]):
+        series = np.array([level + offset * i * 0.5 for offset in range(29, -1, -1)])
+        rets = series[1:] / series[:-1] - 1.0
+        expected.append(float(rets.mean()))
+    row_means = matrix.mean(axis=1)
+    np.testing.assert_allclose(row_means, expected, rtol=1e-10)
+
+
+async def test_price_matrix_supports_more_assets_than_observations(
+    db_session: AsyncSession,
+) -> None:
+    """Row indexing stays valid when assets exceed observations.
+
+    Regression: with the transposed shape, selecting asset rows beyond the
+    observation count raised IndexError (a 500 from the optimize endpoint).
+    """
+    # 30 tickers × 25 days → 24 observations < 30 assets.
+    base = date.today()
+    for i in range(30):
+        ticker = f"T{i}"
+        db_session.add(Company(ticker=ticker, name=f"N{i}", currency="USD"))
+        for offset in range(25):
+            day = base - timedelta(days=offset)
+            close = Decimal(str(100 + i))
+            db_session.add(
+                PriceDaily(
+                    ticker=ticker,
+                    date=day,
+                    open=close,
+                    high=close,
+                    low=close,
+                    close=close,
+                    adj_close=close,
+                    volume=1_000_000,
+                )
+            )
+    await db_session.commit()
+    matrix, kept = await _price_matrix(db_session, [f"T{i}" for i in range(30)])
+    assert len(kept) == 30
+    assert matrix.shape == (30, 24)
+    # The caller's exact indexing pattern must not raise.
+    _ = matrix[list(range(30))]

@@ -7,6 +7,7 @@
  * caveat is always visible. Saved portfolios list below.
  */
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { PanelErrorCard } from "../components/errors/PanelErrorCard";
 import { AllocationTable } from "../components/portfolio/AllocationTable";
 import { CorrelationHeatmap } from "../components/portfolio/CorrelationHeatmap";
@@ -54,7 +55,10 @@ function NumberField({
         type="number"
         step={step}
         value={Number.isFinite(value) ? value : ""}
-        onChange={(event) => onChange(Number(event.target.value))}
+        onChange={(event) => {
+          // An emptied field must stay empty (NaN), not silently become 0.
+          onChange(event.target.value === "" ? Number.NaN : Number(event.target.value));
+        }}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${id}-error` : `${id}-help`}
         className="rounded-small border-1 border-default-300 bg-content1 px-2 py-1 text-small focus:outline-focus"
@@ -74,6 +78,7 @@ function NumberField({
 
 /** The Portfolio Builder page. */
 export function PortfolioPage() {
+  const queryClient = useQueryClient();
   const [params, setParams] = useState<WizardParams>(defaultParams);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [result, setResult] = useState<OptimizeResultState | null>(null);
@@ -90,7 +95,12 @@ export function PortfolioPage() {
     setErrors(validation);
     if (Object.keys(validation).length > 0) return;
     optimize.mutate(toRequest(params), {
-      onSuccess: (response) => setResult(response),
+      onSuccess: (response) => {
+        setResult(response);
+        // The POST persists server-side — refresh the saved list, which is
+        // otherwise stale for up to staleTime (60 s).
+        void queryClient.invalidateQueries({ queryKey: ["portfolio-list"] });
+      },
     });
   };
 
@@ -187,7 +197,8 @@ export function PortfolioPage() {
         <button
           type="button"
           onClick={runOptimize}
-          className="mt-3 rounded-small bg-primary-600 px-4 py-1.5 text-small font-medium text-white hover:bg-primary-700 focus:outline-focus"
+          disabled={optimize.isPending}
+          className="mt-3 rounded-small bg-primary-600 px-4 py-1.5 text-small font-medium text-white hover:bg-primary-700 focus:outline-focus disabled:opacity-50"
         >
           Optimize
         </button>
@@ -203,7 +214,7 @@ export function PortfolioPage() {
         <PanelErrorCard
           message={blockedDetail}
           correlationId="portfolio-optimize"
-          onRetry={() => optimize.reset()}
+          onRetry={runOptimize}
         />
       )}
 

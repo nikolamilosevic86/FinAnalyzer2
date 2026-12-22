@@ -29,6 +29,9 @@ DEFAULT_SECTOR_CAP = 0.50
 DEFAULT_MIN_WEIGHT = 0.02
 DEFAULT_GAMMA = 2.5
 
+# Annualized risk-free rate for Sharpe ratios (decimal fraction, §12.1).
+RISK_FREE_RATE_ANNUAL = 0.04
+
 # Numerical tolerance for constraint satisfaction checks.
 _TOL = 1e-6
 
@@ -90,6 +93,10 @@ def _validate(params: OptimizerParams, mu: np.ndarray, cov: np.ndarray) -> None:
         raise InfeasibleConstraintsError(
             f"min_weight={params.min_weight} × {params.n_assets} names exceeds "
             "a fully-invested portfolio (needs Σw = 1)"
+        )
+    if params.min_weight > params.max_weight + _TOL:
+        raise InfeasibleConstraintsError(
+            f"min_weight={params.min_weight} exceeds max_weight={params.max_weight}"
         )
 
 
@@ -206,6 +213,8 @@ def optimize_portfolio(
     _validate(params, mu, cov)
     excluded = set(params.exclude)
     allowed = np.array([ticker not in excluded for ticker in tickers])
+    if int(allowed.sum()) == 0:
+        raise InfeasibleConstraintsError("every name is excluded — nothing to optimize")
 
     sector_names = sorted({sector for sector in sectors if sector is not None})
     sector_masks = [
@@ -242,7 +251,7 @@ def optimize_portfolio(
 
     exp_return = float(mu @ final)
     exp_vol = float(np.sqrt(final @ cov @ final))
-    sharpe = exp_return / exp_vol if exp_vol > 0 else 0.0
+    sharpe = (exp_return - RISK_FREE_RATE_ANNUAL) / exp_vol if exp_vol > 0 else 0.0
 
     frontier: list[FrontierPoint] | None = None
     if params.include_frontier:
@@ -279,7 +288,7 @@ def _frontier(
             kind=kind,
             exp_return=exp_return,
             exp_vol=exp_vol,
-            sharpe=exp_return / exp_vol if exp_vol > 0 else 0.0,
+            sharpe=((exp_return - RISK_FREE_RATE_ANNUAL) / exp_vol if exp_vol > 0 else 0.0),
             weights={tickers[i]: float(w[i]) for i in range(params.n_assets)},
         )
 
@@ -304,8 +313,11 @@ def _frontier(
     def neg_sharpe(w: np.ndarray) -> float:
         vol = float(np.sqrt(w @ cov @ w))
         if vol <= 0:
-            return 0.0
-        return -float(mu @ w) / vol
+            # Zero volatility is degenerate, not optimal: penalize it so the
+            # solver never prefers the zero-vol corner when every Sharpe is
+            # negative (all μ below the risk-free rate).
+            return 1e9
+        return -(float(mu @ w) - RISK_FREE_RATE_ANNUAL) / vol
 
     n = params.n_assets
     constraints: list[dict[str, Any]] = [{"type": "eq", "fun": lambda w: float(w.sum() - 1.0)}]

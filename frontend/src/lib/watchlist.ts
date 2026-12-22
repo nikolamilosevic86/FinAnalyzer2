@@ -32,7 +32,11 @@ export function loadWatchlist(): string[] {
 export function saveWatchlist(tickers: string[]): string[] {
   const next = [...new Set(tickers)].sort();
   if (typeof window !== "undefined") {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Storage unavailable (private mode / quota): keep the in-memory list.
+    }
   }
   return next;
 }

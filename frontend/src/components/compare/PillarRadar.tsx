@@ -32,6 +32,18 @@ const PILLAR_LABELS: Record<string, string> = {
   analysts: "Analysts",
 };
 
+/**
+ * One theme-token color per series so overlapping polygons are
+ * distinguishable (the chart's whole purpose is comparison). Indexed by
+ * row position — stable for a given comparison set.
+ */
+const SERIES_COLORS = [
+  "var(--heroui-primary)",
+  "var(--heroui-secondary)",
+  "var(--heroui-warning)",
+  "var(--heroui-success)",
+];
+
 /** The six-pillar radar chart. */
 export function PillarRadar({ rows }: PillarRadarProps) {
   // One data point per pillar axis; each ticker contributes its value.
@@ -63,17 +75,20 @@ export function PillarRadar({ rows }: PillarRadarProps) {
             <PolarGrid />
             <PolarAngleAxis dataKey="pillar" tick={{ fontSize: 11 }} />
             <PolarRadiusAxis domain={[0, 100]} tick={{ fontSize: 10 }} />
-            {rows.map((row) => (
-              <Radar
-                key={row.ticker}
-                name={row.ticker}
-                dataKey={row.ticker}
-                stroke="var(--heroui-primary)"
-                fill="var(--heroui-primary)"
-                fillOpacity={0.15}
-                isAnimationActive={false}
-              />
-            ))}
+            {rows.map((row, index) => {
+              const color = SERIES_COLORS[index % SERIES_COLORS.length] ?? "var(--heroui-primary)";
+              return (
+                <Radar
+                  key={row.ticker}
+                  name={row.ticker}
+                  dataKey={row.ticker}
+                  stroke={color}
+                  fill={color}
+                  fillOpacity={0.15}
+                  isAnimationActive={false}
+                />
+              );
+            })}
             <Tooltip />
             <Legend />
           </RadarChart>

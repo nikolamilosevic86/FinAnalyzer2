@@ -43,11 +43,15 @@ export function DashboardPage({
 }: DashboardPageProps = {}) {
   const [universe, setUniverse] = useState<"sp500" | "europe" | "all">("sp500");
   const [page, setPage] = useState(1);
+  // An explicitly empty filter (empty watchlist) must NOT fall through to
+  // the unfiltered ranking — distinguish "no filter" from "empty filter".
+  const filterActive = tickerFilter !== undefined;
   const { data, isLoading, error, refetch } = useRanking({
     page,
     pageSize: 50,
     universe,
-    ...(tickerFilter && tickerFilter.length > 0 ? { tickers: tickerFilter.join(",") } : {}),
+    ...(filterActive ? { tickers: tickerFilter.join(",") } : {}),
+    enabled: !(filterActive && tickerFilter.length === 0),
   });
 
   if (isLoading) {
@@ -73,6 +77,18 @@ export function DashboardPage({
 
   const rows: RankingRow[] = data?.rows ?? [];
 
+  // Empty filter (e.g. empty watchlist): show the empty state immediately,
+  // before the loading/rows branches can render the unfiltered universe.
+  if (filterActive && tickerFilter.length === 0 && emptyMessage) {
+    return (
+      <div className="p-4">
+        <p className="rounded-medium border-1 border-default-200 bg-content1 p-6 text-small text-default-500">
+          {emptyMessage}
+        </p>
+      </div>
+    );
+  }
+
   if (rows.length === 0 && emptyMessage) {
     return (
       <div className="p-4">
@@ -97,9 +113,10 @@ export function DashboardPage({
           <select
             id="universe-select"
             value={universe}
-            onChange={(event) =>
-              setUniverse(event.target.value as "sp500" | "europe" | "all")
-            }
+            onChange={(event) => {
+              setUniverse(event.target.value as "sp500" | "europe" | "all");
+              setPage(1); // a smaller universe may not have this page
+            }}
             className="rounded-small border-1 border-default-300 bg-content1 px-2 py-1 text-small"
           >
             <option value="sp500">S&amp;P 500</option>

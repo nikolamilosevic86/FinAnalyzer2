@@ -196,7 +196,7 @@ async def _price_matrix(session: AsyncSession, tickers: list[str]) -> tuple[np.n
         return np.empty((0, 0)), []
     prices = np.array(matrix)
     returns = prices[:, 1:] / prices[:, :-1] - 1.0
-    return returns.T, kept  # (assets, observations) → transposed
+    return returns, kept  # (assets, observations)
 
 
 async def run_portfolio_optimization(session: AsyncSession, raw: dict[str, Any]) -> PortfolioResult:
@@ -243,22 +243,33 @@ async def run_portfolio_optimization(session: AsyncSession, raw: dict[str, Any])
             f"price history for the covariance — {request.n_assets} were requested"
         )
 
-    # Liquidity filter on the kept set.
+    # Liquidity filter on the kept set. Missing FX fails closed (§4.3):
+    # a non-USD name without today's rate cannot be honestly compared to
+    # a USD floor, so it is excluded rather than silently mis-converted.
     adv_by_ticker = await _median_adv(session, kept)
     liquid: list[str] = []
+    missing_fx: set[str] = set()
     for ticker in kept:
         adv_usd = adv_by_ticker.get(ticker, 0.0)
         currency = currencies.get(ticker, "USD")
         if currency and currency != "USD":
             rate = fx_rates.get(f"{currency}USD")
-            if rate is not None:
-                adv_usd *= rate
+            if rate is None:
+                missing_fx.add(str(currency))
+                continue
+            adv_usd *= rate
         if adv_usd >= request.min_adv_usd:
             liquid.append(ticker)
     if len(liquid) < request.n_assets:
+        fx_note = (
+            f" (no {', '.join(sorted(missing_fx))}→USD rate for today — "
+            "those names were excluded rather than mis-converted)"
+            if missing_fx
+            else ""
+        )
         raise CandidatePoolTooSmallError(
             f"only {len(liquid)} candidates pass the ${request.min_adv_usd:,.0f} "
-            f"liquidity floor — {request.n_assets} were requested"
+            f"liquidity floor — {request.n_assets} were requested{fx_note}"
         )
 
     # Restrict to the liquid, history-complete set (top-N by score).
@@ -308,13 +319,25 @@ async def run_portfolio_optimization(session: AsyncSession, raw: dict[str, Any])
     # portfolio reloads identically (§4.4 round-trip contract).
     weights = {ticker: round(weight, 6) for ticker, weight in result.weights.items()}
     drift = 1.0 - sum(weights.values())
-    if abs(drift) > 0:
-        largest = max(weights, key=lambda t: weights[t])
-        weights[largest] = round(weights[largest] + drift, 6)
+    if abs(drift) > 1e-9:
+        # Absorb the rounding drift on a weight with headroom below the
+        # cap — adding to a cap-touching weight would breach max_weight.
+        cap = request.max_weight
+        candidates = [t for t in weights if weights[t] + drift <= cap + 1e-9]
+        target = max(candidates or weights, key=lambda t: weights[t])
+        weights[target] = round(weights[target] + drift, 6)
 
     # Correlation matrix of the selected names (heatmap input, §4.4).
+    # A zero-variance asset (flat series) would give 0/0 = NaN, which is
+    # not valid JSON — guard it to a neutral zero correlation.
     std = np.sqrt(np.diag(cov))
-    corr = cov / np.outer(std, std)
+    safe_std = np.where(std > 0, std, 1.0)
+    corr = cov / np.outer(safe_std, safe_std)
+    zero_var = std <= 0
+    if zero_var.any():
+        corr[zero_var, :] = 0.0
+        corr[:, zero_var] = 0.0
+        np.fill_diagonal(corr, np.where(zero_var, 0.0, 1.0))
     np.clip(corr, -1.0, 1.0, out=corr)
     correlation = {
         "tickers": selected,
@@ -445,21 +468,32 @@ async def persist_portfolio(session: AsyncSession, result: PortfolioResult) -> N
         for ticker, score in (
             await session.execute(
                 select(CompositeScore.ticker, CompositeScore.score).where(
-                    CompositeScore.ticker.in_(result.weights)
+                    CompositeScore.ticker.in_(result.weights),
+                    CompositeScore.run_id
+                    == select(CompositeScore.run_id)
+                    .order_by(CompositeScore.computed_at.desc())
+                    .limit(1)
+                    .scalar_subquery(),
                 )
             )
         ).all()
     }
+    holdings_by_ticker = {h["ticker"]: h for h in result.holdings}
     for ticker, weight in result.weights.items():
+        if weight <= 0:
+            continue  # dropped names are not holdings (no dust rows, §4.4)
+        holding = holdings_by_ticker.get(ticker)
         session.add(
             PortfolioHolding(
                 portfolio_id=result.portfolio_id,
                 ticker=ticker,
                 weight=Decimal(str(round(weight, 6))),
-                sector=None,
+                sector=holding["sector"] if holding else None,
                 composite_score=(Decimal(str(scores[ticker])) if ticker in scores else None),
                 exp_return=None,
-                risk_contribution=None,
+                risk_contribution=(
+                    Decimal(str(round(holding["risk_contribution"], 6))) if holding else None
+                ),
             )
         )
     session.add(
