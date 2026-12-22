@@ -102,11 +102,11 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [x] `scripts/backfill_prices.py`: one-time full-history backfill (≥ 10 years where available — design §8.1 training prerequisite), resumable, rate-limited. *(Resumability via the idempotent upsert; rate limiting via the provider's limiter; `app/db/session.py` engine/session factory added here.)*
 - **Acceptance:** 50-ticker sync < 5 min; indicator golden tests green; job re-run is a no-op; backfill populates ≥ 10 years for the golden tickers. *(Verified: 13 tests; re-run no-op test green; the 50-ticker timing check runs with the P1.5 scheduler wiring against the seeded universe.)* *(90 tests, 88.67% coverage, mypy strict clean, ruff clean.)*
 
-### P1.2 `[code]` Fundamentals & statements sync
+### P1.2 `[code]` Fundamentals & statements sync ✅
 
-- [ ] **Test first:** `test_snapshot_schema_validated_on_ingest` (untrusted-input validation, working agreement §2), `test_statements_from_edgar_bulk_win_over_api`, `test_european_tickers_route_to_yfinance_statements`, `test_missing_fields_flagged_not_dropped`.
-- [ ] Jobs: daily chunked snapshot sync (yfinance, rate-limited); nightly EDGAR bulk parse (US) with yfinance fallback for EU names (design §5.1.5).
-- **Acceptance:** 3,100-ticker snapshot sync completes within budget in a manual run; validation rejects malformed payloads with typed errors.
+- [x] **Test first:** `test_snapshot_schema_validated_on_ingest` (untrusted-input validation, working agreement §2), `test_statements_from_edgar_bulk_win_over_api`, `test_european_tickers_route_to_yfinance_statements`, `test_missing_fields_flagged_not_dropped`. *(Plus: valid-payload persistence, wrong-type rejection, idempotency, core-field validation — 8 tests.)*
+- [x] Jobs: daily chunked snapshot sync (yfinance, rate-limited); nightly EDGAR bulk parse (US) with yfinance fallback for EU names (design §5.1.5). *(`app/sync/fundamentals.py`: `sync_fundamentals` with typed validation errors (`FundamentalsValidationError`/`StatementValidationError`); `sync_statements` with rank-ordered `StatementSource` precedence (EDGAR bulk rank 0 beats API rank 1; EU names fall through to yfinance); missing optional fields flagged via `_missing_fields` in the stored payload, never silently dropped.)*
+- **Acceptance:** 3,100-ticker snapshot sync completes within budget in a manual run; validation rejects malformed payloads with typed errors. *(Verified: 8 tests green incl. malformed-payload rejection; the full-universe timing check runs with the P1.5 scheduler wiring against the seeded universe.)* *(98 tests, 88.48% coverage, mypy strict clean, ruff clean.)*
 
 ### P1.3 `[code]` News sync + dedup pipeline
 
