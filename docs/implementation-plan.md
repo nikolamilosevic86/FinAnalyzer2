@@ -402,9 +402,9 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ### P6.7 `[docs]` In-app help & onboarding (working agreement §4)
 
-- [ ] `frontend/src/content/help.ts`: "How to read this" copy for every score, chart, metric, and wizard parameter (six pillars, MoS bands, frontier, risk contribution, effective N, sentiment bands).
-- [ ] Onboarding callouts (3-step, dismissible); empty states for watchlist/news/portfolio; Help/Docs pages for Portfolio Builder, Compare, scoring pillars (plain language, glossary-linked, design §12.1). *(Error/loading infrastructure lands earlier — P2.9/P2.10 — so every panel built after P2 gets it for free.)*
-- **Acceptance:** 100% of scores/charts have a help affordance (§2.3 metric); copy reviewed against design principles (hedged claims, numbers first).
+- [x] `frontend/src/content/help.ts`: "How to read this" copy for every score, chart, metric, and wizard parameter (six pillars, MoS bands, frontier, risk contribution, effective N, sentiment bands). *(The copy accumulated incrementally with each feature (score, confidence, riskBand, priceChart, sentimentChart, fundamentalsGrid, intrinsicValue, scoreBreakdown, analystDistribution, insiderSummary, peers, modelVotes, analysisTabs, portfolioWizard, portfolioMetrics, allocationTable, frontierChart, correlationHeatmap, pillarRadar); P6.7 added the missing NewsPanel HowToRead affordance (sentimentChart copy existed but the popover wasn't on the panel header).)*
+- [x] Onboarding callouts (3-step, dismissible); empty states for watchlist/news/portfolio; Help/Docs pages for Portfolio Builder, Compare, scoring pillars (plain language, glossary-linked, design §12.1). *(OnboardingCallout on the Dashboard (3 steps, localStorage-persisted dismissal, not-advice caveat); HelpPage with sections for scoring, company page, Portfolio Builder, Compare, and Limitations — reusing the central HELP copy rather than re-inventing definitions; empty states existed from P5.6/P6.5.)*
+- **Acceptance:** 100% of scores/charts have a help affordance (§2.3 metric); copy reviewed against design principles (hedged claims, numbers first). *(Verified 2026-12-22: 116 frontend tests pass incl. 4 new P6.7 tests, tsc + eslint clean.)*
 
 ### P6.8 `[infra]` Deployment polish + disclaimer audit
 

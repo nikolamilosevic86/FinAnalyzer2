@@ -21,6 +21,7 @@ import {
 import { PanelErrorCard } from "../errors/PanelErrorCard";
 import { NEWS_WINDOWS, useNews, useSentimentSeries, type NewsWindow } from "../../hooks/useNews";
 import { HELP } from "../../content/help";
+import { HowToRead } from "../charts/HowToRead";
 import { NewsFeedItem } from "./NewsFeedItem";
 
 interface NewsPanelProps {
@@ -65,7 +66,10 @@ export function NewsPanel({ ticker }: NewsPanelProps) {
   return (
     <section aria-label={`News and sentiment for ${ticker}`} className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-medium font-medium">News &amp; sentiment</h3>
+        <div className="flex items-center gap-2">
+          <h3 className="text-medium font-medium">News &amp; sentiment</h3>
+          <HowToRead text={HELP.sentimentChart} />
+        </div>
         <div role="group" aria-label="Time window" className="flex gap-1">
           {NEWS_WINDOWS.map((days) => (
             <button

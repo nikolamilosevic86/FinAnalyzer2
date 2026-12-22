@@ -1,0 +1,79 @@
+/**
+ * P6.7 tests: in-app help & onboarding (working agreement §4).
+ *
+ * Covers: the onboarding callout (3 steps, dismissible, persisted),
+ * the Help/Docs page with plain-language sections, and the news panel's
+ * HowToRead affordance.
+ */
+import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { OnboardingCallout } from "./OnboardingCallout";
+import { HelpPage } from "../../pages/HelpPage";
+import { NewsPanel } from "../news/NewsPanel";
+
+function renderWithClient(ui: ReactElement): void {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+describe("OnboardingCallout", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it("renders the three steps when not dismissed", () => {
+    renderWithClient(<OnboardingCallout />);
+    const list = screen.getByRole("list");
+    expect(list.textContent).toContain("ranked list");
+    expect(list.textContent).toContain("company page");
+    expect(list.textContent).toContain("portfolio");
+  });
+
+  it("dismisses and persists across reloads", () => {
+    renderWithClient(<OnboardingCallout />);
+    fireEvent.click(screen.getByRole("button", { name: /dismiss/i }));
+    expect(screen.queryByRole("list")).toBeNull();
+    // A "reload" is a fresh mount reading localStorage.
+    renderWithClient(<OnboardingCallout />);
+    expect(screen.queryByRole("list")).toBeNull();
+  });
+});
+
+describe("HelpPage", () => {
+  it("renders plain-language sections for the main features", () => {
+    renderWithClient(<HelpPage />);
+    expect(screen.getByText(/portfolio builder/i)).toBeTruthy();
+    expect(screen.getByText(/compare/i)).toBeTruthy();
+    expect(screen.getByText(/scoring pillars/i)).toBeTruthy();
+    // The not-advice caveat appears in the docs too.
+    expect(screen.getAllByText(/not financial advice|not advice/i).length).toBeGreaterThan(0);
+  });
+});
+
+describe("NewsPanel help affordance", () => {
+  it("has a HowToRead popover on the panel header", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/sentiment-series")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ ticker: "AAPL", points: [] }), { status: 200 }),
+          );
+        }
+        if (url.includes("/news")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ ticker: "AAPL", items: [] }), { status: 200 }),
+          );
+        }
+        return Promise.resolve(new Response("{}", { status: 404 }));
+      }),
+    );
+    renderWithClient(<NewsPanel ticker="AAPL" />);
+    const helpButton = await screen.findByRole("button", { name: /how to read/i });
+    fireEvent.click(helpButton);
+    expect(screen.getAllByText(/finbert/i).length).toBeGreaterThan(0);
+  });
+});

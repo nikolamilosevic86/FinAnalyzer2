@@ -11,6 +11,8 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { CompanyPage } from "./pages/CompanyPage";
 import { ComparePage } from "./pages/ComparePage";
 import { PortfolioPage } from "./pages/PortfolioPage";
+import { HelpPage } from "./pages/HelpPage";
+import { OnboardingCallout } from "./components/dashboard/OnboardingCallout";
 import { RouteErrorBoundary } from "./components/errors/RouteErrorBoundary";
 import { loadWatchlist } from "./lib/watchlist";
 
@@ -34,7 +36,7 @@ function useAppQueryClient(): QueryClient {
   )[0];
 }
 
-const NAV_ITEMS = ["Dashboard", "Portfolio", "Compare", "Watchlist"] as const;
+const NAV_ITEMS = ["Dashboard", "Portfolio", "Compare", "Watchlist", "Help"] as const;
 
 /**
  * The application shell.
@@ -76,6 +78,8 @@ export default function App() {
           ))}
         </nav>
         <RouteErrorBoundary ticker={selectedTicker ?? ""}>
+          {selectedTicker === null && active === "Dashboard" && <OnboardingCallout />}
+          <div className="h-2" />
           {selectedTicker !== null ? (
             <>
               <div className="px-4 pt-4">
@@ -95,6 +99,8 @@ export default function App() {
             <ComparePage />
           ) : active === "Portfolio" ? (
             <PortfolioPage />
+          ) : active === "Help" ? (
+            <HelpPage />
           ) : active === "Watchlist" ? (
             <DashboardPage
               onOpenCompany={openCompany}
