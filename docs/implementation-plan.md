@@ -75,12 +75,12 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [x] `YFinanceProvider`: prices, fundamentals snapshot (EU-currency preserved per §5.1.5); remaining domains (statements EU path, analyst targets, news, officers, calendar, FX) land with their P1 consumers.
 - **Acceptance:** fixture tests green including the silent-failure modes; 50-ticker live price sync smoke test passes manually. *(Verified: 6 tests incl. empty-frame→NoDataError and error-payload→ProviderError; 61 tests total, 91.95% coverage, mypy strict clean, ruff clean.)*
 
-### P0.9 `[code]` Contract-test harness (design §5.1.2)
+### P0.9 `[code]` Contract-test harness (design §5.1.2) ✅
 
-- [ ] **Test first:** `test_contract_suite_runs_all_domains`, `test_failing_provider_demoted_in_chain`, `test_golden_tickers_cover_all_sectors`.
-- [ ] `ingestion/contract.py`: golden-ticker set (10 names across sectors, including ≥ 2 European names to exercise the EU provider paths), schema assertions, freshness assertions, failure-mode assertions; runnable via CLI and scheduled.
-- [ ] Wire results to `provider_health` + `/admin/providers` (endpoint lands in P1.7).
-- **Acceptance:** contract suite runs for EDGAR/Finnhub/yfinance against fixtures in CI and against live APIs via explicit CLI flag only.
+- [x] **Test first:** `test_contract_suite_runs_all_domains`, `test_failing_provider_demoted_in_chain`, `test_golden_tickers_cover_all_sectors`. *(Plus: empty-result schema failure, schema-violation detection, silent-invalid-ticker failure-mode failure, freshness staleness flag, unclaimed-domain skip, typed-error pass — 9 tests.)*
+- [x] `ingestion/contract.py`: golden-ticker set (10 names across sectors, including ≥ 2 European names to exercise the EU provider paths), schema assertions, freshness assertions, failure-mode assertions; runnable via CLI and scheduled. *(Golden set: AAPL, JPM, XOM, UNH, WMT, BA, NEE, ASML, SAP, MC.PA — 6 sectors, 3 EU names in EUR.)*
+- [x] Wire results to `provider_health` + `/admin/providers` (endpoint lands in P1.7). *(Demotion wired via `ProviderChain.demote()`; the `/admin/providers` endpoint itself lands in P1.7 as planned.)*
+- **Acceptance:** contract suite runs for EDGAR/Finnhub/yfinance against fixtures in CI and against live APIs via explicit CLI flag only. *(Verified: 9 tests; CLI refuses without `--live`; 70 tests total, 89.19% coverage, mypy strict clean, ruff clean.)*
 
 ### P0.10 `[code]` Universe seed job
 

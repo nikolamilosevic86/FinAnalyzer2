@@ -171,6 +171,22 @@ class ProviderChain:
         """
         return self._states[provider_name].status
 
+    def demote(self, provider_names: list[str]) -> None:
+        """Move the named providers to the end of the priority order.
+
+        Used by the contract-test harness (§5.1.2): a provider failing its
+        contract is tried last until it passes again.
+
+        Args:
+            provider_names: Names of providers to demote (unknown names are
+                ignored).
+        """
+        demoted = [p for p in self._providers if p.name in set(provider_names)]
+        if not demoted:
+            return
+        remaining = [p for p in self._providers if p.name not in set(provider_names)]
+        self._providers = remaining + demoted
+
     def last_failure_at(self, provider_name: str) -> datetime | None:
         """Return the last failure timestamp for one provider, if any."""
         return self._states[provider_name].last_failure_at
