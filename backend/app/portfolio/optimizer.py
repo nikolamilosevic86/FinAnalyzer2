@@ -299,7 +299,14 @@ def _frontier(
         return -float(mu @ w) / vol
 
     n = params.n_assets
-    constraints = [{"type": "eq", "fun": lambda w: float(w.sum() - 1.0)}]
+    constraints: list[dict[str, Any]] = [{"type": "eq", "fun": lambda w: float(w.sum() - 1.0)}]
+    for _sector_name, mask in sector_masks:
+        constraints.append(
+            {
+                "type": "ineq",
+                "fun": (lambda w, m=mask: float(params.sector_cap - (w * m).sum())),
+            }
+        )
     bounds = [(0.0, params.max_weight if active[i] else 0.0) for i in range(n)]
     x0 = np.where(active, 1.0 / max(int(active.sum()), 1), 0.0)
     outcome = minimize(
@@ -308,8 +315,18 @@ def _frontier(
         method="SLSQP",
         bounds=bounds,
         constraints=constraints,
-        options={"maxiter": 500, "ftol": 1e-12},
+        options={"maxiter": 500, "ftol": 1e-10},
     )
+    if not outcome.success:
+        # Retry once with a looser tolerance (same rationale as _solve).
+        outcome = minimize(
+            neg_sharpe,
+            x0,
+            method="SLSQP",
+            bounds=bounds,
+            constraints=constraints,
+            options={"maxiter": 1000, "ftol": 1e-8},
+        )
     if outcome.success:
         w_sharpe = np.clip(outcome.x, 0.0, None)
         w_sharpe = np.where(active, w_sharpe, 0.0)

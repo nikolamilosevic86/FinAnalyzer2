@@ -384,9 +384,9 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ### P6.4 `[code]` Portfolio APIs + persistence
 
-- [ ] **Test first:** `test_optimize_returns_weights_metrics_frontier_explanation`, `test_saved_portfolio_roundtrip`, `test_params_validated_ranges` (N 5–50, caps 5–25%, sector cap 0–50%), `test_candidate_pool_too_small_blocks_with_shortfall`, `test_binding_constraints_reported`, `test_liquidity_floor_currency_aware` (EU ADV converted to USD at the daily FX rate — design §5.1.5).
-- [ ] `POST /portfolio/optimize`, `GET /portfolio` (saved-portfolios landing state), `GET /portfolio/{id}`, `GET /portfolio/{id}/frontier`; persist to `portfolio*` tables.
-- **Acceptance:** API tests green; saved portfolio reloads identically; edge cases (pool too small, infeasible) return actionable messages per design §4.4.
+- [x] **Test first:** `test_optimize_returns_weights_metrics_frontier_explanation`, `test_saved_portfolio_roundtrip`, `test_params_validated_ranges` (N 5–50, caps 5–25%, sector cap 0–50%), `test_candidate_pool_too_small_blocks_with_shortfall`, `test_binding_constraints_reported`, `test_liquidity_floor_currency_aware` (EU ADV converted to USD at the daily FX rate — design §5.1.5). *(7 tests in `backend/tests/api/test_portfolio_api.py`; red confirmed before implementation.)*
+- [x] `POST /portfolio/optimize`, `GET /portfolio` (saved-portfolios landing state), `GET /portfolio/{id}`, `GET /portfolio/{id}/frontier`; persist to `portfolio*` tables. *(Frontier persisted inside `PortfolioMetrics.binding_constraints_json` alongside binding constraints; weights Numeric(8,6) rounded 6dp with drift correction, metrics rounded 4dp to survive DB precision.)*
+- **Acceptance:** API tests green; saved portfolio reloads identically; edge cases (pool too small, infeasible) return actionable messages per design §4.4. *(Verified 2026-12-22: 458 passed + 1 skipped, mypy strict clean, ruff clean.)*
 
 ### P6.5 `[code]` Frontend: portfolio wizard + results
 
