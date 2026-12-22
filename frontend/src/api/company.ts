@@ -127,6 +127,8 @@ export interface CompositeSummary {
   score: number;
   grade: string;
   rank: number;
+  /** ▲/▼ vs previous published run (positive = improved); null = first run. */
+  rank_change: number | null;
   run_id: string;
   computed_at: string;
 }

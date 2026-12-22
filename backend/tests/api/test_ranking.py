@@ -179,3 +179,42 @@ def test_ranking_includes_pillar_scores(client: TestClient, db_session: AsyncSes
     row = response.json()["rows"][0]
     assert "pillars" in row
     assert set(row["pillars"]) >= {"value", "quality", "graham"}
+
+
+def test_ranking_includes_rank_change(client: TestClient, db_session: AsyncSession) -> None:
+    """Rows carry ▲/▼ vs the previous published run (positive = improved)."""
+    import asyncio
+
+    async def seed() -> None:
+        for ticker, name in (("AAA", "Alpha"), ("BBB", "Beta"), ("CCC", "Gamma")):
+            db_session.add(Company(ticker=ticker, name=name, currency="USD"))
+        await db_session.commit()
+
+    asyncio.run(seed())
+    asyncio.run(
+        run_scoring(
+            db_session,
+            {
+                "AAA": {"value": 90.0, "quality": 90.0, "graham": 90.0},
+                "BBB": {"value": 80.0, "quality": 80.0, "graham": 80.0},
+                "CCC": {"value": 70.0, "quality": 70.0, "graham": 70.0},
+            },
+        )
+    )
+    asyncio.run(
+        run_scoring(
+            db_session,
+            {
+                "AAA": {"value": 70.0, "quality": 70.0, "graham": 70.0},
+                "BBB": {"value": 80.0, "quality": 80.0, "graham": 80.0},
+                "CCC": {"value": 90.0, "quality": 90.0, "graham": 90.0},
+            },
+        )
+    )
+
+    response = client.get("/api/v1/ranking")
+    assert response.status_code == 200
+    changes = {row["ticker"]: row["rank_change"] for row in response.json()["rows"]}
+    assert changes["CCC"] == 2  # rank 3 → 1
+    assert changes["AAA"] == -2  # rank 1 → 3
+    assert changes["BBB"] == 0  # rank 2 → 2

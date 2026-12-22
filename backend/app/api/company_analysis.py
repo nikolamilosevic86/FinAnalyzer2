@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.company import _require_company
 from app.api.deps import get_db_session
+from app.api.ranking import _previous_run_ranks
 from app.db.models import (
     AnalystData,
     CompositeScore,
@@ -54,6 +55,10 @@ class CompositeSummary(BaseModel):
     score: float = Field(description="Composite score 0–100")
     grade: str = Field(description="Letter grade A–E")
     rank: int = Field(description="Rank in the run")
+    rank_change: int | None = Field(
+        default=None,
+        description="▲/▼ vs previous published run (positive = improved); None = first run",
+    )
     run_id: str = Field(description="The scoring run")
     computed_at: str = Field(description="Run timestamp (ISO 8601)")
 
@@ -142,6 +147,14 @@ class AnalysisResponse(BaseModel):
 def _float_or_none(value: Any) -> float | None:
     """Coerce a numeric DB value to float; None otherwise."""
     return float(value) if value is not None else None
+
+
+def _rank_change_for(previous_ranks: dict[str, int], composite: CompositeScore) -> int | None:
+    """▲/▼ delta vs the previous published run (positive = improved)."""
+    previous = previous_ranks.get(composite.ticker)
+    if previous is None:
+        return None
+    return previous - composite.rank
 
 
 async def _latest_composite(
@@ -371,6 +384,12 @@ async def company_score_breakdown(
             score=float(composite.score),
             grade=composite.grade,
             rank=composite.rank,
+            rank_change=(
+                _rank_change_for(
+                    await _previous_run_ranks(session, exclude_run_id=composite.run_id),
+                    composite,
+                )
+            ),
             run_id=composite.run_id,
             computed_at=composite.computed_at.isoformat(),
         )
@@ -448,6 +467,12 @@ async def company_analysis(ticker: str, session: AsyncSession = _DB_SESSION) -> 
             score=float(composite.score),
             grade=composite.grade,
             rank=composite.rank,
+            rank_change=(
+                _rank_change_for(
+                    await _previous_run_ranks(session, exclude_run_id=composite.run_id),
+                    composite,
+                )
+            ),
             run_id=composite.run_id,
             computed_at=composite.computed_at.isoformat(),
         )

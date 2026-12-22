@@ -10,6 +10,7 @@ import { HELP } from "../../content/help";
 import { HowToRead } from "../charts/HowToRead";
 import { PanelErrorCard } from "../errors/PanelErrorCard";
 import { useCompanyAnalysis } from "../../hooks/useCompany";
+import { ModelVotes } from "./ModelVotes";
 import { formatSigned } from "../../lib/format";
 
 interface AnalysisTabsProps {
@@ -137,31 +138,7 @@ export function AnalysisTabs({ ticker }: AnalysisTabsProps) {
         >
           <div>
             <h4 className="text-small font-medium">Model votes</h4>
-            {data.long_term.model_votes.length === 0 ? (
-              <p className="text-small text-default-500">No ML model votes available yet.</p>
-            ) : (
-              <ul className="mt-1 space-y-1">
-                {data.long_term.model_votes.map((vote) => (
-                  <li key={vote.model_name} className="text-small">
-                    <span className="font-medium">{vote.model_name}</span>
-                    <span className="text-default-600">
-                      {" "}
-                      · P(up ≥10% in 1y){" "}
-                      <span className="tabular-nums">
-                        {vote.probability === null ? "N/A" : vote.probability.toFixed(2)}
-                      </span>
-                      {vote.label && ` · ${vote.label}`}
-                    </span>
-                    <span className="block text-tiny text-default-500">
-                      version {vote.model_version}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <p className="mt-1 text-tiny text-default-500">
-              Model estimates from historical patterns — not predictions or advice.
-            </p>
+            <ModelVotes votes={data.long_term.model_votes} />
           </div>
           {data.long_term.composite && (
             <div>

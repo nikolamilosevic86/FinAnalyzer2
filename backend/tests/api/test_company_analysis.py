@@ -373,3 +373,27 @@ def test_analysis_and_breakdown_404_unknown_ticker(
     assert analysis.status_code == 404
     assert breakdown.json()["detail"] == "Company not found"
     assert analysis.json()["detail"] == "Company not found"
+
+
+def test_breakdown_includes_rank_change(client: TestClient, db_session: AsyncSession) -> None:
+    """The composite summary carries ▲/▼ vs the previous published run."""
+    asyncio.run(_seed(db_session))
+
+    async def second_run() -> None:
+        # AAPL drops behind MSFT and GOOG on the pillars they share.
+        await run_scoring(
+            db_session,
+            {
+                "AAPL": {"value": 10.0, "quality": 10.0, "graham": 10.0},
+                "MSFT": {"value": 90.0, "quality": 90.0, "graham": 90.0},
+                "GOOG": {"value": 80.0, "quality": 80.0, "graham": 80.0},
+            },
+        )
+
+    asyncio.run(second_run())
+    response = client.get("/api/v1/company/AAPL/score-breakdown")
+    assert response.status_code == 200
+    composite = response.json()["composite"]
+    assert composite is not None
+    assert composite["rank"] == 3  # behind MSFT and GOOG in run 2
+    assert composite["rank_change"] == -2  # rank 1 → 3

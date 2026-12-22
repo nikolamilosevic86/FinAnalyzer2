@@ -7,7 +7,7 @@
  * Every metric carries HowToRead help; missing data renders N/A with
  * reason (§4.3 data-gap rules).
  */
-import { useCompany } from "../hooks/useCompany";
+import { useCompany, useScoreBreakdown } from "../hooks/useCompany";
 import { PanelErrorCard } from "../components/errors/PanelErrorCard";
 import { PriceChart } from "../components/company/PriceChart";
 import { FundamentalsGrid } from "../components/company/FundamentalsGrid";
@@ -18,6 +18,8 @@ import { AnalystPanel } from "../components/company/AnalystPanel";
 import { ExecutivesPanel } from "../components/company/ExecutivesPanel";
 import { AnalysisTabs } from "../components/company/AnalysisTabs";
 import { PeerPanel } from "../components/company/PeerPanel";
+import { RankChangeArrow } from "../components/company/RankChangeArrow";
+import { ConfidenceBadge } from "../components/dashboard/ConfidenceBadge";
 import { formatCurrency } from "../lib/format";
 
 interface CompanyPageProps {
@@ -26,6 +28,7 @@ interface CompanyPageProps {
 
 export function CompanyPage({ ticker }: CompanyPageProps) {
   const query = useCompany(ticker);
+  const breakdown = useScoreBreakdown(ticker);
 
   if (query.isLoading) {
     return (
@@ -54,6 +57,12 @@ export function CompanyPage({ ticker }: CompanyPageProps) {
   }
 
   const { profile, price } = data;
+  const composite = breakdown.data?.composite ?? null;
+  const pillarScores = Object.fromEntries(
+    (breakdown.data?.pillars ?? [])
+      .filter((pillar) => pillar.normalized !== null)
+      .map((pillar) => [pillar.pillar, pillar.normalized as number]),
+  );
 
   return (
     <div className="space-y-6 p-4">
@@ -105,6 +114,20 @@ export function CompanyPage({ ticker }: CompanyPageProps) {
             </>
           )}
         </p>
+        {composite && (
+          <p
+            className="flex flex-wrap items-center gap-2 text-small"
+            data-testid="company-header-score"
+          >
+            <span className="tabular-nums">
+              Score <strong>{composite.score.toFixed(1)}</strong> ({composite.grade})
+            </span>
+            <ConfidenceBadge pillars={pillarScores} />
+            <span className="text-default-500">
+              rank #{composite.rank} <RankChangeArrow rankChange={composite.rank_change} />
+            </span>
+          </p>
+        )}
       </header>
 
       {/* Section 1/2: price chart + fundamentals grid */}

@@ -74,7 +74,7 @@ const METRICS: MetricComparison[] = [
 const BREAKDOWN: ScoreBreakdownResponse = {
   ticker: "AAPL",
   run_id: "score-abc",
-  composite: { score: 72.5, grade: "B", rank: 1, run_id: "score-abc", computed_at: "2026-12-22T01:00:00Z" },
+  composite: { score: 72.5, grade: "B", rank: 1, rank_change: null, run_id: "score-abc", computed_at: "2026-12-22T01:00:00Z" },
   pillars: [
     {
       pillar: "graham",
@@ -132,7 +132,7 @@ const ANALYSIS: AnalysisResponse = {
     model_votes: [
       { model_name: "random_forest", model_version: "random_forest-abc", probability: 0.81, label: "BUY" },
     ],
-    composite: { score: 72.5, grade: "B", rank: 1, run_id: "score-abc", computed_at: "2026-12-22T01:00:00Z" },
+    composite: { score: 72.5, grade: "B", rank: 1, rank_change: null, run_id: "score-abc", computed_at: "2026-12-22T01:00:00Z" },
     pillar_scores: { graham: 65.0 },
   },
 };

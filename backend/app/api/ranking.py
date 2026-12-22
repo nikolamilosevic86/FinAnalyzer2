@@ -39,7 +39,8 @@ class RankingRow(BaseModel):
     grade: str = Field(description="Letter grade A–E")
     rank: int = Field(description="Rank in this run")
     rank_change: int | None = Field(
-        default=None, description="▲/▼ vs previous published run (positive = improved)"
+        default=None,
+        description="▲/▼ vs previous published run (positive = improved); None = first run",
     )
     pillars: dict[str, float] = Field(description="Per-pillar normalized scores")
 
@@ -81,6 +82,36 @@ async def _latest_run(session: AsyncSession) -> str | None:
     return await session.scalar(
         select(CompositeScore.run_id).order_by(CompositeScore.computed_at.desc()).limit(1)
     )
+
+
+async def _previous_run_ranks(session: AsyncSession, *, exclude_run_id: str) -> dict[str, int]:
+    """Ticker → rank in the run immediately before ``exclude_run_id``.
+
+    The previous run is the one with the greatest ``computed_at`` strictly
+    less than the current run's — a re-run of the same instant does not
+    count as "previous".
+    """
+    current_computed_at = await session.scalar(
+        select(CompositeScore.computed_at).where(CompositeScore.run_id == exclude_run_id).limit(1)
+    )
+    if current_computed_at is None:
+        return {}
+    previous_run_id = await session.scalar(
+        select(CompositeScore.run_id)
+        .where(CompositeScore.computed_at < current_computed_at)
+        .order_by(CompositeScore.computed_at.desc())
+        .limit(1)
+    )
+    if previous_run_id is None:
+        return {}
+    rows = (
+        await session.execute(
+            select(CompositeScore.ticker, CompositeScore.rank).where(
+                CompositeScore.run_id == previous_run_id
+            )
+        )
+    ).all()
+    return dict(rows)
 
 
 async def _run_rows(
@@ -157,6 +188,13 @@ def _etag_for(run_id: str, count: int) -> str:
     return f'"{digest}"'
 
 
+def _rank_delta(previous_rank: int | None, current_rank: int) -> int | None:
+    """▲/▼ delta: positive = improved (rank number decreased)."""
+    if previous_rank is None:
+        return None
+    return previous_rank - current_rank
+
+
 @router.get("/ranking", response_model=RankingResponse)
 async def get_ranking(
     response: Response,
@@ -194,6 +232,7 @@ async def get_ranking(
     computed_at = await session.scalar(
         select(CompositeScore.computed_at).where(CompositeScore.run_id == run_id).limit(1)
     )
+    previous_ranks = await _previous_run_ranks(session, exclude_run_id=run_id)
     response.headers["ETag"] = _etag_for(run_id, total)
     return RankingResponse(
         run_id=run_id,
@@ -210,6 +249,7 @@ async def get_ranking(
                 score=row["score"],
                 grade=row["grade"],
                 rank=row["rank"],
+                rank_change=_rank_delta(previous_ranks.get(row["ticker"]), row["rank"]),
                 pillars=row["pillars"],
             )
             for row in page_rows
