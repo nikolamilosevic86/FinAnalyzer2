@@ -17,4 +17,10 @@ export const HELP = {
     "The line shows the adjusted close price (splits and dividends handled). Full data points are available in the table below the chart for screen readers.",
   csvExport:
     "Downloads exactly what you see: the current filters, sort order, and visible columns.",
+  sentimentChart:
+    "The line shows the daily mean document sentiment (−1 negative to +1 positive) from FinBERT; the bars show how many articles were published that day. Click a day to filter the news feed below. Model estimates, not advice.",
+  sentimentScore:
+    "Document sentiment from FinBERT: P(positive) − P(negative), from −1 (very negative) to +1 (very positive). 🟢 above +0.15, ⚪ between, 🔴 below −0.15. Model estimates, not advice.",
+  aspectChips:
+    "Aspects are the news topics the model detected (Earnings, Guidance, Litigation/Regulatory, …). Each chip's polarity follows the headline's sentiment.",
 } as const;
