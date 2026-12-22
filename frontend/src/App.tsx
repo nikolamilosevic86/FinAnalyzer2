@@ -1,14 +1,76 @@
 /**
- * Root application component.
- *
- * P0.1 scope: a minimal render target proving the scaffold works. The app
- * shell (HeroUI navbar, routing) lands in P2.12 per the implementation plan.
+ * App shell (P2.12, design §4.6): global navbar (Dashboard · Portfolio ·
+ * Compare · Watchlist) and the routed pages. HeroUI v3 needs no provider
+ * component — styles come from the tailwind plugin. The navbar lives
+ * OUTSIDE the route error boundary so it survives any page failure
+ * (design §4.8).
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
+import { DashboardPage } from "./pages/DashboardPage";
+import { RouteErrorBoundary } from "./components/errors/RouteErrorBoundary";
+
+/**
+ * One QueryClient per App instance (not module-level): a shared client
+ * would leak cached responses across mounts — in tests, a success from
+ * one test would satisfy the next test's query and mask a failure path.
+ */
+function useAppQueryClient(): QueryClient {
+  return useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            retry: 1, // fetchWithRetry already retries transient failures
+            retryDelay: 10, // near-instant backoff (fetchWithRetry handles real backoff)
+            staleTime: 60_000,
+          },
+        },
+      }),
+  )[0];
+}
+
+const NAV_ITEMS = ["Dashboard", "Portfolio", "Compare", "Watchlist"] as const;
+
+/**
+ * The application shell.
  */
 export default function App() {
+  const [active, setActive] = useState<(typeof NAV_ITEMS)[number]>("Dashboard");
+  const queryClient = useAppQueryClient();
+
   return (
-    <main>
-      <h1>FinAnalyzer 2</h1>
-      <p>Ranked long-term investment analysis. Not financial advice.</p>
-    </main>
+    <QueryClientProvider client={queryClient}>
+      <div className="min-h-screen bg-background text-foreground">
+        <nav
+          aria-label="Primary"
+          className="flex items-center gap-4 border-b-1 border-default-200 px-4 py-3"
+        >
+          <span className="font-semibold">FinAnalyzer 2</span>
+          {NAV_ITEMS.map((item) => (
+            <button
+              key={item}
+              type="button"
+              onClick={() => setActive(item)}
+              aria-current={active === item ? "page" : undefined}
+              className={`rounded-small px-2 py-1 text-small ${
+                active === item
+                  ? "bg-primary-100 font-medium text-primary-700"
+                  : "text-default-600 hover:bg-default-100"
+              }`}
+            >
+              {item}
+            </button>
+          ))}
+        </nav>
+        <RouteErrorBoundary>
+          {active === "Dashboard" ? <DashboardPage /> : (
+            <div className="p-8 text-default-500">
+              {active} view lands with the next milestone.
+            </div>
+          )}
+        </RouteErrorBoundary>
+      </div>
+    </QueryClientProvider>
   );
 }
