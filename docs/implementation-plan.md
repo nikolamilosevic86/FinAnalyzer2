@@ -48,13 +48,13 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [x] Alembic initial migration with up/down; indexes on `(ticker, date)`, `news_item.hash`, `composite_score(run_id)`; unique constraints per design (dedup keys, point-in-time dims).
 - **Acceptance:** `alembic upgrade head` → `alembic downgrade base` → `upgrade head` clean on an empty DB; round-trip tests green. *(Verified against the running Postgres container; 31 tests, 96.5% coverage, mypy strict clean.)*
 
-### P0.5 `[code]` Provider interface & rate limiter 🔒
+### P0.5 `[code]` Provider interface & rate limiter 🔒 ✅
 
-- [ ] **Test first:** `test_provider_chain_falls_back_on_failure`, `test_rate_limiter_respects_documented_limit`, `test_circuit_breaker_opens_after_n_failures`, `test_provider_error_is_typed_not_bare`.
-- [ ] `ingestion/base.py`: `DataProvider` ABC with one method per data domain (12 total — design §5.1: `get_universe`, `get_prices`, `get_fundamentals`, `get_statements`, `get_analyst_data`, `get_news`, `get_officers`, `get_insider_tx`, `get_calendar`, `get_fx_rates`, `get_bond_yields`, `get_peers`) + `ProviderError`/`RateLimitError`/`NoDataError` exception hierarchy; uncovered domains raise `NoDataError` (e.g. Finnhub news for EU tickers).
-- [ ] `ingestion/ratelimit.py`: async token bucket, per-provider configurable rates (yfinance ~1.5/s, Finnhub 60/min, EDGAR 10/s, FRED documented limit).
-- [ ] `ingestion/chain.py`: `ProviderChain` with priority order, per-provider health recording to `provider_health`, circuit breaker (open after 5 consecutive failures, half-open probe after cooldown).
-- **Acceptance:** chain unit tests green with fake providers; no live calls in this task.
+- [x] **Test first:** `test_provider_chain_falls_back_on_failure`, `test_rate_limiter_respects_documented_limit`, `test_circuit_breaker_opens_after_n_failures`, `test_provider_error_is_typed_not_bare`. *(Plus: NoDataError fallback, half-open probe, all-open raise, health recording, immediate-first-call — 11 tests.)*
+- [x] `ingestion/base.py`: `DataProvider` with one method per data domain (12 total — design §5.1) + `ProviderError`/`RateLimitError`/`NoDataError` exception hierarchy; uncovered domains inherit `NoDataError` defaults (e.g. Finnhub news for EU tickers).
+- [x] `ingestion/ratelimit.py`: async token bucket, per-provider configurable rates (yfinance ~1.5/s, Finnhub 60/min, EDGAR 10/s, FRED documented limit).
+- [x] `ingestion/chain.py`: `ProviderChain` with priority order, per-provider health recording, circuit breaker (open after 5 consecutive failures, half-open probe after cooldown).
+- **Acceptance:** chain unit tests green with fake providers; no live calls in this task. *(Verified: 42 tests, 91% coverage, mypy strict clean, ruff clean.)*
 
 ### P0.6 `[code]` EDGAR provider (universe + statements) 🔒
 
