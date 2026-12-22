@@ -1,0 +1,181 @@
+"""Ranking & universe API tests (P2.7, design §7.2).
+
+GET /ranking (sorted, paginated, filtered, ETag'd) and GET /universe
+(explicit-list filter for the watchlist, index=europe). Uses the shared
+``client`` fixture (tests/api/conftest.py) with the DB session override.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from app.db.models import Company
+from app.scoring.runner import run_scoring
+
+if TYPE_CHECKING:
+    from fastapi.testclient import TestClient
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+
+async def _seed_and_score(session: AsyncSession) -> str:
+    """Seed 5 companies and publish a scoring run; returns the run_id."""
+    rows = [
+        ("AAPL", "Apple", "Technology", 90.0),
+        ("MSFT", "Microsoft", "Technology", 80.0),
+        ("JPM", "JPMorgan", "Financials", 70.0),
+        ("XOM", "ExxonMobil", "Energy", 60.0),
+        ("WMT", "Walmart", "Consumer Staples", 50.0),
+    ]
+    pillar_scores: dict[str, dict[str, float]] = {}
+    for ticker, name, sector, score in rows:
+        session.add(
+            Company(
+                ticker=ticker,
+                name=name,
+                sector=sector,
+                currency="USD",
+                is_sp500=True,
+            )
+        )
+        pillar_scores[ticker] = {"value": score, "quality": score, "graham": score}
+    await session.commit()
+    result = await run_scoring(session, pillar_scores)
+    return result.run_id
+
+
+def test_ranking_sorted_by_score_desc(client: TestClient, db_session: AsyncSession) -> None:
+    """Rows come back highest-score first."""
+    import asyncio
+
+    run_id = asyncio.run(_seed_and_score(db_session))
+    response = client.get("/api/v1/ranking")
+    assert response.status_code == 200
+    payload = response.json()
+    scores = [row["score"] for row in payload["rows"]]
+    assert scores == sorted(scores, reverse=True)
+    assert payload["run_id"] == run_id
+
+
+def test_pagination_bounded_page_size_max_200(client: TestClient, db_session: AsyncSession) -> None:
+    """page_size is capped at 200; page/page_size are validated."""
+    import asyncio
+
+    asyncio.run(_seed_and_score(db_session))
+    ok = client.get("/api/v1/ranking", params={"page": 1, "page_size": 200})
+    assert ok.status_code == 200
+    too_big = client.get("/api/v1/ranking", params={"page": 1, "page_size": 201})
+    assert too_big.status_code == 422
+    too_small = client.get("/api/v1/ranking", params={"page": 0})
+    assert too_small.status_code == 422
+
+
+def test_filters_sector_min_score_universe(client: TestClient, db_session: AsyncSession) -> None:
+    """sector / min_score / universe filters apply server-side."""
+    import asyncio
+
+    asyncio.run(_seed_and_score(db_session))
+
+    tech = client.get("/api/v1/ranking", params={"sector": "Technology"})
+    assert tech.status_code == 200
+    assert {row["ticker"] for row in tech.json()["rows"]} == {"AAPL", "MSFT"}
+
+    high = client.get("/api/v1/ranking", params={"min_score": 75})
+    assert {row["ticker"] for row in high.json()["rows"]} == {"AAPL", "MSFT"}
+
+    sp500 = client.get("/api/v1/ranking", params={"universe": "sp500"})
+    assert len(sp500.json()["rows"]) == 5
+
+
+def test_ticker_param_validated_against_universe(
+    client: TestClient, db_session: AsyncSession
+) -> None:
+    """tickers= filter only returns known tickers; unknown ones are ignored."""
+    import asyncio
+
+    asyncio.run(_seed_and_score(db_session))
+    response = client.get("/api/v1/ranking", params={"tickers": "AAPL,FAKE"})
+    assert response.status_code == 200
+    assert {row["ticker"] for row in response.json()["rows"]} == {"AAPL"}
+
+
+def test_etag_changes_when_run_changes(client: TestClient, db_session: AsyncSession) -> None:
+    """The ETag is derived from the run_id — a new run changes it."""
+    import asyncio
+
+    asyncio.run(_seed_and_score(db_session))
+    etag_1 = client.get("/api/v1/ranking").headers.get("etag")
+
+    new_scores = {
+        "AAPL": {"value": 10.0, "quality": 10.0, "graham": 10.0},
+        "MSFT": {"value": 90.0, "quality": 90.0, "graham": 90.0},
+        "JPM": {"value": 50.0, "quality": 50.0, "graham": 50.0},
+        "XOM": {"value": 40.0, "quality": 40.0, "graham": 40.0},
+        "WMT": {"value": 30.0, "quality": 30.0, "graham": 30.0},
+    }
+    asyncio.run(run_scoring(db_session, new_scores))
+    etag_2 = client.get("/api/v1/ranking").headers.get("etag")
+
+    assert etag_1 is not None and etag_2 is not None
+    assert etag_1 != etag_2
+
+
+def test_inactive_tickers_excluded_from_ranking(
+    client: TestClient, db_session: AsyncSession
+) -> None:
+    """Delisted (inactive) companies never appear in the ranking."""
+    import asyncio
+
+    asyncio.run(_seed_and_score(db_session))
+
+    async def deactivate() -> None:
+        row = await db_session.get(Company, "WMT")
+        assert row is not None
+        row.active = False
+        await db_session.commit()
+
+    asyncio.run(deactivate())
+    response = client.get("/api/v1/ranking")
+    assert "WMT" not in {row["ticker"] for row in response.json()["rows"]}
+
+
+def test_explicit_ticker_list_filter(client: TestClient, db_session: AsyncSession) -> None:
+    """GET /universe?tickers=A,B,C powers the watchlist filter."""
+    import asyncio
+
+    asyncio.run(_seed_and_score(db_session))
+    response = client.get("/api/v1/universe", params={"tickers": "AAPL,JPM"})
+    assert response.status_code == 200
+    assert {row["ticker"] for row in response.json()["rows"]} == {"AAPL", "JPM"}
+
+
+def test_universe_index_europe_filter(client: TestClient, db_session: AsyncSession) -> None:
+    """index=europe returns only European names."""
+    import asyncio
+
+    async def seed() -> None:
+        db_session.add(
+            Company(
+                ticker="ASML.AS",
+                name="ASML",
+                currency="EUR",
+                is_eurostoxx50=True,
+            )
+        )
+        await db_session.commit()
+
+    asyncio.run(seed())
+    response = client.get("/api/v1/universe", params={"index": "europe"})
+    assert response.status_code == 200
+    rows = response.json()["rows"]
+    assert rows and all(row["ticker"] == "ASML.AS" for row in rows)
+
+
+def test_ranking_includes_pillar_scores(client: TestClient, db_session: AsyncSession) -> None:
+    """Each row carries its per-pillar scores for the breakdown UI."""
+    import asyncio
+
+    asyncio.run(_seed_and_score(db_session))
+    response = client.get("/api/v1/ranking")
+    row = response.json()["rows"][0]
+    assert "pillars" in row
+    assert set(row["pillars"]) >= {"value", "quality", "graham"}
