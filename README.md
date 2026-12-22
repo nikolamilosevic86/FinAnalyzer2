@@ -65,7 +65,7 @@ Every non-2xx response is RFC 7807 `application/problem+json` with a stable `typ
 
 | Layer | Technology |
 |---|---|
-| Frontend | React 18 + TypeScript, Vite, **HeroUI**, TanStack Query/Virtual, Recharts |
+| Frontend | React 19 + TypeScript, Vite, **HeroUI v3** (Tailwind v4), TanStack Query/Virtual, Recharts |
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2.0 + Alembic, Pydantic v2 |
 | ML / NLP | scikit-learn, LightGBM, SHAP, transformers (FinBERT), scipy SLSQP |
 | Data | PostgreSQL, SEC EDGAR (XBRL bulk), Finnhub, yfinance — **free tiers only** |
@@ -145,11 +145,11 @@ make run         # uvicorn on http://127.0.0.1:8000 (docs at /docs)
 
 ```bash
 cd frontend
-npm install --legacy-peer-deps   # HeroUI's react-aria peer range lags React 18.3
+npm ci           # React 19 + HeroUI v3 + Tailwind v4 (no peer-dep flags needed)
 npm run lint     # eslint
 npm test         # vitest
 npm run coverage # vitest with >= 70% coverage gate
-npm run dev      # vite dev server on http://localhost:5173
+npm run dev      # vite dev server on http://localhost:5173 (proxies /api -> localhost:8001)
 ```
 
 #### Database migrations

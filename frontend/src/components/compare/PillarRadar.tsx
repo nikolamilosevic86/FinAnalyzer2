@@ -1,8 +1,10 @@
 /**
  * PillarRadar — normalized radar/spider chart of the six pillars for
  * shape-of-quality comparison (P6.6, design §4.6). One polygon per
- * ticker; the legend lists tickers by name (never color-only).
+ * ticker; the legend lists tickers by name (never color-only). Hovering
+ * a legend entry highlights that ticker's polygon.
  */
+import { useState } from "react";
 import {
   Legend,
   PolarAngleAxis,
@@ -14,9 +16,11 @@ import {
   Tooltip,
 } from "recharts";
 import { HELP } from "../../content/help";
-import { HowToRead } from "../charts/HowToRead";
 import { PILLAR_KEYS } from "../../api/types";
 import type { CompareRow } from "../../api/company";
+import { ChartTooltip } from "../charts/ChartTooltip";
+import { SERIES_COLORS } from "../charts/chartTheme";
+import { SectionCard } from "../ui/SectionCard";
 
 interface PillarRadarProps {
   rows: CompareRow[];
@@ -32,20 +36,9 @@ const PILLAR_LABELS: Record<string, string> = {
   analysts: "Analysts",
 };
 
-/**
- * One theme-token color per series so overlapping polygons are
- * distinguishable (the chart's whole purpose is comparison). Indexed by
- * row position — stable for a given comparison set.
- */
-const SERIES_COLORS = [
-  "var(--heroui-primary)",
-  "var(--heroui-secondary)",
-  "var(--heroui-warning)",
-  "var(--heroui-success)",
-];
-
 /** The six-pillar radar chart. */
 export function PillarRadar({ rows }: PillarRadarProps) {
+  const [focus, setFocus] = useState<string | null>(null);
   // One data point per pillar axis; each ticker contributes its value.
   const data = PILLAR_KEYS.map((pillar) => {
     const point: Record<string, string | number> = {
@@ -61,39 +54,73 @@ export function PillarRadar({ rows }: PillarRadarProps) {
   });
 
   return (
-    <section
-      aria-label="Pillar radar"
-      className="rounded-large border-1 border-default-200 bg-content1 p-4 shadow-small"
-    >
-      <header className="mb-2 flex items-center justify-between gap-2">
-        <h3 className="text-medium font-medium">Pillar shape</h3>
-        <HowToRead text={HELP.pillarRadar} />
-      </header>
-      <div data-testid="pillar-radar">
-        <ResponsiveContainer width="100%" height={280}>
-          <RadarChart data={data} outerRadius="72%">
-            <PolarGrid />
-            <PolarAngleAxis dataKey="pillar" tick={{ fontSize: 11 }} />
-            <PolarRadiusAxis domain={[0, 100]} tick={{ fontSize: 10 }} />
-            {rows.map((row, index) => {
-              const color = SERIES_COLORS[index % SERIES_COLORS.length] ?? "var(--heroui-primary)";
-              return (
-                <Radar
-                  key={row.ticker}
-                  name={row.ticker}
-                  dataKey={row.ticker}
-                  stroke={color}
-                  fill={color}
-                  fillOpacity={0.15}
-                  isAnimationActive={false}
-                />
-              );
-            })}
-            <Tooltip />
-            <Legend />
-          </RadarChart>
-        </ResponsiveContainer>
-      </div>
+    <section aria-label="Pillar radar" className="h-full">
+      <SectionCard
+        title="Pillar shape"
+        as="h3"
+        help={HELP.pillarRadar}
+        description="Hover a ticker in the legend to highlight it"
+        className="h-full"
+      >
+        <div data-testid="pillar-radar">
+          <ResponsiveContainer width="100%" height={340}>
+            <RadarChart data={data} outerRadius="72%">
+              <PolarGrid stroke="var(--chart-grid)" />
+              <PolarAngleAxis
+                dataKey="pillar"
+                tick={{
+                  fill: "var(--foreground)",
+                  fontSize: 12,
+                  fontWeight: 500,
+                }}
+              />
+              <PolarRadiusAxis
+                domain={[0, 100]}
+                tick={{ fill: "var(--muted)", fontSize: 9 }}
+                axisLine={false}
+                tickCount={5}
+              />
+              {rows.map((row, index) => {
+                const color =
+                  SERIES_COLORS[index % SERIES_COLORS.length] ??
+                  "var(--accent)";
+                const dim = focus !== null && focus !== row.ticker;
+                return (
+                  <Radar
+                    key={row.ticker}
+                    name={row.ticker}
+                    dataKey={row.ticker}
+                    stroke={color}
+                    strokeWidth={focus === row.ticker ? 3 : 2}
+                    strokeOpacity={dim ? 0.25 : 1}
+                    fill={color}
+                    fillOpacity={dim ? 0.03 : focus === row.ticker ? 0.3 : 0.14}
+                    dot={{ r: 3, fillOpacity: dim ? 0.2 : 1 }}
+                    isAnimationActive={false}
+                  />
+                );
+              })}
+              <Tooltip
+                content={
+                  <ChartTooltip
+                    valueFormatter={(v) =>
+                      typeof v === "number" ? v.toFixed(0) : String(v)
+                    }
+                  />
+                }
+              />
+              <Legend
+                iconType="circle"
+                wrapperStyle={{ paddingTop: 8, cursor: "pointer" }}
+                onMouseEnter={(entry: { value?: unknown }) =>
+                  setFocus(String(entry.value ?? ""))
+                }
+                onMouseLeave={() => setFocus(null)}
+              />
+            </RadarChart>
+          </ResponsiveContainer>
+        </div>
+      </SectionCard>
     </section>
   );
 }

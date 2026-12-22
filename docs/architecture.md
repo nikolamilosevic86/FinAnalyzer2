@@ -78,7 +78,7 @@ backend/
 | Narratives | **Rule-based template engine** (`nlp/narrative.py`); optional **NVIDIA NIM** polish behind `NARRATIVE_LLM_ENABLED` (default off, key via `NIM_API_KEY`) | Deterministic, golden-file tested, zero external dependency; NIM is polish-only with strict grounding and automatic fallback. No OpenAI/Azure/Anthropic dependency anywhere |
 | Errors | **RFC 7807 `problem+json`** via FastAPI exception handlers | User-safe `detail`, machine-readable `type`, no internals leaked; `X-Correlation-ID` middleware ties every response to its structured log line |
 
-## 3. Frontend (React 18 + TypeScript, Vite)
+## 3. Frontend (React 19 + TypeScript, Vite)
 
 ### 3.1 Module layout
 
@@ -100,12 +100,17 @@ frontend/
     hooks/          # useRanking, useCompany, useNews, usePortfolio, useCompare
                     # (TanStack Query)
     stores/         # filters (zustand), watchlist, portfolio params
-    theme/          # HeroUI provider + theme tokens (dark/light)
+                    # ui/: SectionCard, StatTile, PageHeader, Segmented,
+                    #   ToggleSwitch, ThemeToggle, EmptyState, InlineError,
+                    #   ScoreRing (shared HeroUI-based primitives)
+    index.css       # Tailwind v4 + @heroui/styles import, theme tokens
+                    # (light/dark), chart palette CSS variables
 ```
 
 ### 3.2 Frontend stack decisions
 
-- **HeroUI** (formerly NextUI) is the mandated component system on its Tailwind foundation — all UI built from HeroUI components and theme tokens; custom visuals (charts, heatmaps) are wrapped in HeroUI `Card`.
+- **HeroUI v3** (formerly NextUI) is the mandated component system on its **Tailwind v4** foundation (`@heroui/styles` + `@tailwindcss/vite`; no provider component) — all UI built from HeroUI components and theme tokens; custom visuals (charts, heatmaps) are wrapped in HeroUI `Card`. Light/dark theme is toggled in the navbar and persisted in `localStorage` (`heroui-theme`); an inline script in `index.html` applies it before first paint.
+- Chart colors come from CSS variables (`--chart-*`) consumed via `components/charts/chartTheme.ts`, so every Recharts chart follows the active theme; tooltips share `ChartTooltip`.
 - **Recharts** is the single chart library, behind a shared chart kit (`ChartCard` provides title, "as of" chip, `HowToRead` help, loading/empty/error states, ARIA label, and a visually-hidden data-table fallback).
 - **TanStack Query** for server state (caching, retry semantics for idempotent GETs); **TanStack Virtual** for the ~3,100-row table.
 - Routes: `/` (dashboard — the Watchlist nav item deep-links to `/?universe=watchlist`), `/company/:ticker`, `/portfolio`, `/compare?tickers=A,B,C`. Filters, universe, portfolio parameters, and compare selection serialize to URL query params — every view is shareable and bookmarkable.

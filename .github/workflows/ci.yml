@@ -62,9 +62,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
-        # --legacy-peer-deps: HeroUI's react-aria peer range lags React 18.3
-        # (same flag as the frontend Containerfile).
-        run: npm ci --legacy-peer-deps
+        run: npm ci
       - name: Lint (eslint)
         run: npm run lint
       - name: Typecheck (tsc)

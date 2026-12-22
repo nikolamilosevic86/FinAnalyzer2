@@ -6,8 +6,24 @@
  * and the rule-based "Why this portfolio" explanation. The not-advice
  * caveat is always visible. Saved portfolios list below.
  */
+import {
+  ArrowDownToLine,
+  ArrowUp,
+  Briefcase,
+  Bulb,
+  Layers,
+  Pulse,
+  Rocket,
+  Sliders,
+  Thunderbolt,
+} from "@gravity-ui/icons";
+import { Button, Skeleton } from "@heroui/react";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { EmptyState } from "../components/ui/EmptyState";
+import { PageHeader } from "../components/ui/PageHeader";
+import { SectionCard } from "../components/ui/SectionCard";
+import { StatTile } from "../components/ui/StatTile";
 import { PanelErrorCard } from "../components/errors/PanelErrorCard";
 import { AllocationTable } from "../components/portfolio/AllocationTable";
 import { CorrelationHeatmap } from "../components/portfolio/CorrelationHeatmap";
@@ -27,7 +43,7 @@ import {
   type WizardParams,
 } from "../lib/portfolioWizard";
 
-/** One labeled numeric wizard field. */
+/** One labeled numeric wizard field (native input styled as a HeroUI field). */
 function NumberField({
   id,
   label,
@@ -36,6 +52,7 @@ function NumberField({
   error,
   help,
   step = "0.01",
+  suffix,
 }: {
   id: string;
   label: string;
@@ -44,31 +61,43 @@ function NumberField({
   error?: string | undefined;
   help: string;
   step?: string;
+  suffix?: string;
 }) {
   return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-small font-medium">
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-sm font-medium">
         {label}
       </label>
-      <input
-        id={id}
-        type="number"
-        step={step}
-        value={Number.isFinite(value) ? value : ""}
-        onChange={(event) => {
-          // An emptied field must stay empty (NaN), not silently become 0.
-          onChange(event.target.value === "" ? Number.NaN : Number(event.target.value));
-        }}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `${id}-error` : `${id}-help`}
-        className="rounded-small border-1 border-default-300 bg-content1 px-2 py-1 text-small focus:outline-focus"
-      />
+      <div className="relative">
+        <input
+          id={id}
+          type="number"
+          step={step}
+          value={Number.isFinite(value) ? value : ""}
+          onChange={(event) => {
+            // An emptied field must stay empty (NaN), not silently become 0.
+            onChange(
+              event.target.value === ""
+                ? Number.NaN
+                : Number(event.target.value),
+            );
+          }}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error` : `${id}-help`}
+          className={`input num w-full ${suffix ? "pr-12" : ""} ${error ? "!border-danger" : ""}`}
+        />
+        {suffix && (
+          <span className="text-muted pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs">
+            {suffix}
+          </span>
+        )}
+      </div>
       {error ? (
-        <p id={`${id}-error`} role="alert" className="text-tiny text-danger-600">
+        <p id={`${id}-error`} role="alert" className="text-danger text-xs">
           {error}
         </p>
       ) : (
-        <p id={`${id}-help`} className="text-tiny text-default-500">
+        <p id={`${id}-help`} className="text-muted text-xs">
           {help}
         </p>
       )}
@@ -106,7 +135,9 @@ export function PortfolioPage() {
 
   const exportCsv = (): void => {
     if (!result) return;
-    const blob = new Blob([allocationCsv(result.holdings)], { type: "text/csv" });
+    const blob = new Blob([allocationCsv(result.holdings)], {
+      type: "text/csv",
+    });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -118,96 +149,134 @@ export function PortfolioPage() {
 
   const blockedDetail =
     optimize.error !== null && optimize.error !== undefined
-      ? (optimize.error as { message?: string }).message ?? "The optimizer could not run."
+      ? ((optimize.error as { message?: string }).message ??
+        "The optimizer could not run.")
       : null;
 
   return (
-    <div className="flex flex-col gap-4 p-4">
-      <h2 className="text-large font-semibold">Portfolio Builder</h2>
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        eyebrow="Optimizer"
+        title="Portfolio Builder"
+        description="Mean-variance optimization over the scored universe with per-name, sector and liquidity constraints. Every result explains itself."
+        actions={
+          result ? (
+            <Button size="sm" variant="secondary" onPress={exportCsv}>
+              <ArrowDownToLine className="size-4" />
+              Export CSV
+            </Button>
+          ) : undefined
+        }
+      />
 
-      <section
-        aria-label="Portfolio parameters"
-        className="rounded-large border-1 border-default-200 bg-content1 p-4 shadow-small"
-      >
-        <header className="mb-3 flex items-center justify-between gap-2">
-          <h3 className="text-medium font-medium">Parameters</h3>
-          <HowToRead text={HELP.portfolioWizard} />
-        </header>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <NumberField
-            id="n-assets"
-            label="Number of names"
-            value={params.nAssets}
-            onChange={(value) => update({ nAssets: value })}
-            error={errors.nAssets}
-            help={`${WIZARD_RANGES.nAssets.min}–${WIZARD_RANGES.nAssets.max}`}
-            step="1"
-          />
-          <NumberField
-            id="max-weight"
-            label="Per-name cap"
-            value={params.maxWeight}
-            onChange={(value) => update({ maxWeight: value })}
-            error={errors.maxWeight}
-            help={`${WIZARD_RANGES.maxWeight.min * 100}%–${WIZARD_RANGES.maxWeight.max * 100}%`}
-          />
-          <NumberField
-            id="sector-cap"
-            label="Sector cap"
-            value={params.sectorCap}
-            onChange={(value) => update({ sectorCap: value })}
-            error={errors.sectorCap}
-            help={`up to ${WIZARD_RANGES.sectorCap.max * 100}% per sector`}
-          />
-          <NumberField
-            id="gamma"
-            label="Risk aversion"
-            value={params.gamma}
-            onChange={(value) => update({ gamma: value })}
-            error={errors.gamma}
-            help="higher = more conservative"
-          />
-          <div className="flex flex-col gap-1">
-            <label htmlFor="universe" className="text-small font-medium">
-              Universe
-            </label>
-            <select
-              id="universe"
-              value={params.universe}
-              onChange={(event) => update({ universe: event.target.value as WizardParams["universe"] })}
-              className="rounded-small border-1 border-default-300 bg-content1 px-2 py-1 text-small focus:outline-focus"
-            >
-              {UNIVERSES.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <NumberField
-            id="min-adv"
-            label="Liquidity floor (USD ADV)"
-            value={params.minAdvUsd}
-            onChange={(value) => update({ minAdvUsd: value })}
-            error={errors.minAdvUsd}
-            help="median daily traded value"
-            step="10000"
-          />
-        </div>
-        <button
-          type="button"
-          onClick={runOptimize}
-          disabled={optimize.isPending}
-          className="mt-3 rounded-small bg-primary-600 px-4 py-1.5 text-small font-medium text-white hover:bg-primary-700 focus:outline-focus disabled:opacity-50"
+      <section aria-label="Portfolio parameters">
+        <SectionCard
+          title="Parameters"
+          as="h3"
+          icon={<Sliders className="size-4.5" />}
+          help={HELP.portfolioWizard}
+          description="Validated against the optimizer's limits before anything is sent."
         >
-          Optimize
-        </button>
-        {candidates.length > 0 && (
-          <p className="mt-2 text-tiny text-default-500">
-            Portfolio candidates from company pages: {candidates.join(", ")} — the optimizer
-            draws from the full scored pool; candidates are a starting point for research.
-          </p>
-        )}
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              runOptimize();
+            }}
+          >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <NumberField
+                id="n-assets"
+                label="Number of names"
+                value={params.nAssets}
+                onChange={(value) => update({ nAssets: value })}
+                error={errors.nAssets}
+                help={`${WIZARD_RANGES.nAssets.min}–${WIZARD_RANGES.nAssets.max}`}
+                step="1"
+                suffix="names"
+              />
+              <NumberField
+                id="max-weight"
+                label="Per-name cap"
+                value={params.maxWeight}
+                onChange={(value) => update({ maxWeight: value })}
+                error={errors.maxWeight}
+                help={`${WIZARD_RANGES.maxWeight.min * 100}%–${WIZARD_RANGES.maxWeight.max * 100}% (as a fraction)`}
+              />
+              <NumberField
+                id="sector-cap"
+                label="Sector cap"
+                value={params.sectorCap}
+                onChange={(value) => update({ sectorCap: value })}
+                error={errors.sectorCap}
+                help={`up to ${WIZARD_RANGES.sectorCap.max * 100}% per sector`}
+              />
+              <NumberField
+                id="gamma"
+                label="Risk aversion"
+                value={params.gamma}
+                onChange={(value) => update({ gamma: value })}
+                error={errors.gamma}
+                help="higher = more conservative"
+                suffix="γ"
+              />
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="universe" className="text-sm font-medium">
+                  Universe
+                </label>
+                <select
+                  id="universe"
+                  value={params.universe}
+                  onChange={(event) =>
+                    update({
+                      universe: event.target.value as WizardParams["universe"],
+                    })
+                  }
+                  className="input w-full cursor-pointer"
+                >
+                  {UNIVERSES.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-muted text-xs">
+                  the scored pool to draw from
+                </p>
+              </div>
+              <NumberField
+                id="min-adv"
+                label="Liquidity floor (USD ADV)"
+                value={params.minAdvUsd}
+                onChange={(value) => update({ minAdvUsd: value })}
+                error={errors.minAdvUsd}
+                help="median daily traded value"
+                step="10000"
+                suffix="USD"
+              />
+            </div>
+            <div className="border-separator mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+              {candidates.length > 0 ? (
+                <p className="text-muted max-w-2xl text-xs">
+                  Portfolio candidates from company pages:{" "}
+                  {candidates.join(", ")} — the optimizer draws from the full
+                  scored pool; candidates are a starting point for research.
+                </p>
+              ) : (
+                <span />
+              )}
+              <Button
+                type="submit"
+                variant="primary"
+                isPending={optimize.isPending}
+                onPress={runOptimize}
+                className="min-w-36"
+              >
+                <Rocket className="size-4" />
+                Optimize
+              </Button>
+            </div>
+          </form>
+        </SectionCard>
       </section>
 
       {blockedDetail && (
@@ -219,113 +288,152 @@ export function PortfolioPage() {
       )}
 
       {optimize.isPending && (
-        <p role="status" className="text-small text-default-500">
-          Optimizing…
-        </p>
+        <div role="status" className="flex flex-col gap-4">
+          <span className="sr-only">Optimizing…</span>
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-24 rounded-2xl" />
+            ))}
+          </div>
+          <Skeleton className="h-72 rounded-2xl" />
+        </div>
       )}
 
       {result && (
         <>
           <section
             aria-label="Portfolio metrics"
-            className="rounded-large border-1 border-default-200 bg-content1 p-4 shadow-small"
+            className="flex flex-col gap-3"
           >
-            <header className="mb-2 flex items-center justify-between gap-2">
-              <h3 className="text-medium font-medium">Metrics</h3>
+            <div className="flex items-center gap-2">
+              <h3 className="text-base font-semibold tracking-tight">
+                Metrics
+              </h3>
               <HowToRead text={HELP.portfolioMetrics} />
-            </header>
-            <dl className="grid grid-cols-2 gap-2 text-small md:grid-cols-4">
-              <div>
-                <dt className="text-default-500">Expected return</dt>
-                <dd className="tabular-nums">{formatWeight(result.metrics.exp_return ?? 0)}</dd>
-              </div>
-              <div>
-                <dt className="text-default-500">Expected volatility</dt>
-                <dd className="tabular-nums">{formatWeight(result.metrics.exp_vol ?? 0)}</dd>
-              </div>
-              <div>
-                <dt className="text-default-500">Sharpe ratio</dt>
-                <dd className="tabular-nums">{(result.metrics.sharpe ?? 0).toFixed(2)}</dd>
-              </div>
-              <div>
-                <dt className="text-default-500">Effective positions</dt>
-                <dd className="tabular-nums">{(result.metrics.effective_n ?? 0).toFixed(1)}</dd>
-              </div>
-            </dl>
+            </div>
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              <StatTile
+                label="Expected return"
+                value={formatWeight(result.metrics.exp_return ?? 0)}
+                icon={<ArrowUp className="size-4" />}
+                tone="success"
+                hint="annualized, model estimate"
+              />
+              <StatTile
+                label="Expected volatility"
+                value={formatWeight(result.metrics.exp_vol ?? 0)}
+                icon={<Pulse className="size-4" />}
+                tone="warning"
+                hint="annualized std. dev."
+              />
+              <StatTile
+                label="Sharpe ratio"
+                value={(result.metrics.sharpe ?? 0).toFixed(2)}
+                icon={<Thunderbolt className="size-4" />}
+                hint="return per unit of risk"
+              />
+              <StatTile
+                label="Effective positions"
+                value={(result.metrics.effective_n ?? 0).toFixed(1)}
+                icon={<Layers className="size-4" />}
+                tone="default"
+                hint={`${result.holdings.length} holdings`}
+              />
+            </div>
           </section>
 
           <AllocationTable holdings={result.holdings} />
 
-          <section
-            aria-label="Why this portfolio"
-            className="rounded-large border-1 border-default-200 bg-content1 p-4 shadow-small"
-          >
-            <header className="mb-2 flex items-center justify-between gap-2">
-              <h3 className="text-medium font-medium">Why this portfolio</h3>
-              <HowToRead text={HELP.allocationTable} />
-            </header>
-            <p className="text-small">{result.explanation}</p>
-            {result.binding_constraints && result.binding_constraints.length > 0 && (
-              <ul className="mt-2 list-disc pl-5 text-small text-default-600">
-                {result.binding_constraints.map((constraint) => (
-                  <li key={constraint}>{constraint}</li>
-                ))}
-              </ul>
-            )}
-            {result.dropped.length > 0 && (
-              <p className="mt-2 text-small text-default-600">
-                Dropped below the minimum weight: {result.dropped.join(", ")}.
+          <section aria-label="Why this portfolio">
+            <SectionCard
+              title="Why this portfolio"
+              as="h3"
+              icon={<Bulb className="size-4.5" />}
+              help={HELP.allocationTable}
+            >
+              <p className="text-sm leading-relaxed">{result.explanation}</p>
+              {result.binding_constraints &&
+                result.binding_constraints.length > 0 && (
+                  <div className="mt-3">
+                    <p className="text-muted mb-1.5 text-xs font-medium tracking-wide uppercase">
+                      Binding constraints
+                    </p>
+                    <ul className="flex flex-wrap gap-2 text-sm">
+                      {result.binding_constraints.map((constraint) => (
+                        <li
+                          key={constraint}
+                          className="bg-warning-soft text-warning-soft-foreground rounded-lg px-2.5 py-1 font-mono text-xs"
+                        >
+                          {constraint}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              {result.dropped.length > 0 && (
+                <p className="text-muted mt-3 text-sm">
+                  Dropped below the minimum weight: {result.dropped.join(", ")}.
+                </p>
+              )}
+              <p className="text-muted mt-3 text-xs">
+                Model estimates, not advice.
               </p>
-            )}
-            <p className="mt-2 text-tiny text-default-500">
-              Model estimates, not advice.
-            </p>
+            </SectionCard>
           </section>
 
-          {result.frontier && result.frontier.length > 0 && (
-            <FrontierChart points={result.frontier} />
-          )}
-
-          {result.correlation && <CorrelationHeatmap correlation={result.correlation} />}
-
-          <div>
-            <button
-              type="button"
-              onClick={exportCsv}
-              className="rounded-small border-1 border-default-300 px-3 py-1 text-small hover:bg-default-100 focus:outline-focus"
-            >
-              Export CSV
-            </button>
+          <div className="grid gap-6 xl:grid-cols-2">
+            {result.frontier && result.frontier.length > 0 && (
+              <FrontierChart points={result.frontier} />
+            )}
+            {result.correlation && (
+              <CorrelationHeatmap correlation={result.correlation} />
+            )}
           </div>
         </>
       )}
 
-      <section
-        aria-label="Saved portfolios"
-        className="rounded-large border-1 border-default-200 bg-content1 p-4 shadow-small"
-      >
-        <h3 className="text-medium font-medium">Saved portfolios</h3>
-        {savedList.isLoading && (
-          <p role="status" className="text-small text-default-500">
-            Loading…
-          </p>
-        )}
-        {savedList.data && savedList.data.portfolios.length === 0 && (
-          <p className="text-small text-default-500">
-            No saved portfolios yet — run the optimizer above to create one.
-          </p>
-        )}
-        {savedList.data && savedList.data.portfolios.length > 0 && (
-          <ul className="text-small">
-            {savedList.data.portfolios.map((portfolio) => (
-              <li key={portfolio.portfolio_id} className="border-b-1 border-default-100 py-1">
-                <span className="font-medium">{portfolio.portfolio_id}</span> ·{" "}
-                {portfolio.universe} · {portfolio.n_holdings} holdings ·{" "}
-                {new Date(portfolio.created_at).toLocaleDateString()}
-              </li>
-            ))}
-          </ul>
-        )}
+      <section aria-label="Saved portfolios">
+        <SectionCard
+          title="Saved portfolios"
+          as="h3"
+          icon={<Briefcase className="size-4.5" />}
+        >
+          {savedList.isLoading && (
+            <div role="status" className="flex flex-col gap-2">
+              <span className="sr-only">Loading…</span>
+              <Skeleton className="h-10 rounded-xl" />
+              <Skeleton className="h-10 rounded-xl" />
+            </div>
+          )}
+          {savedList.data && savedList.data.portfolios.length === 0 && (
+            <EmptyState height={120} icon={<Briefcase className="size-5" />}>
+              No saved portfolios yet — run the optimizer above to create one.
+            </EmptyState>
+          )}
+          {savedList.data && savedList.data.portfolios.length > 0 && (
+            <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {savedList.data.portfolios.map((portfolio) => (
+                <li
+                  key={portfolio.portfolio_id}
+                  className="bg-surface-secondary/60 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm"
+                >
+                  <span className="bg-accent-soft text-accent-soft-foreground grid size-8 shrink-0 place-items-center rounded-lg">
+                    <Briefcase className="size-4" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate font-mono text-xs font-semibold">
+                      {portfolio.portfolio_id}
+                    </span>
+                    <span className="text-muted block text-xs">
+                      {portfolio.universe} · {portfolio.n_holdings} holdings ·{" "}
+                      {new Date(portfolio.created_at).toLocaleDateString()}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </SectionCard>
       </section>
     </div>
   );
@@ -341,13 +449,15 @@ type OptimizeResultState = {
     sector: string | null;
     risk_contribution: number;
   }[];
-  frontier: {
-    kind: "min_vol" | "max_sharpe" | "user";
-    exp_return: number;
-    exp_vol: number;
-    sharpe: number;
-    weights: Record<string, number>;
-  }[] | null;
+  frontier:
+    | {
+        kind: "min_vol" | "max_sharpe" | "user";
+        exp_return: number;
+        exp_vol: number;
+        sharpe: number;
+        weights: Record<string, number>;
+      }[]
+    | null;
   correlation: {
     tickers: string[];
     matrix: number[][];

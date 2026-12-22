@@ -783,7 +783,7 @@ POST /admin/providers/{name}/test         → run contract test for one provider
 
 Pagination + filtering server-side; ETag caching on ranking responses.
 
-### 7.3 Frontend (React 18 + TypeScript, Vite)
+### 7.3 Frontend (React 19 + TypeScript, Vite, HeroUI v3)
 
 ```
 frontend/

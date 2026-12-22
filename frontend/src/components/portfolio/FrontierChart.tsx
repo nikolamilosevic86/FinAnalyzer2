@@ -3,97 +3,166 @@
  * (P6.5, design §4.4). Min-vol, max-Sharpe, and the user's portfolio
  * are labeled points (never color-only); hovering shows the metrics.
  */
+import { ChartLine } from "@gravity-ui/icons";
 import {
   CartesianGrid,
-  ReferenceDot,
+  Line,
+  ComposedChart,
   ResponsiveContainer,
   Scatter,
-  ScatterChart,
   Tooltip,
   XAxis,
   YAxis,
   ZAxis,
 } from "recharts";
 import { HELP } from "../../content/help";
-import { HowToRead } from "../charts/HowToRead";
 import { formatWeight, kindLabel } from "../../lib/portfolioWizard";
 import type { FrontierPoint } from "../../api/portfolio";
+import { AXIS_PROPS, GRID_PROPS } from "../charts/chartTheme";
+import { SectionCard } from "../ui/SectionCard";
 
 interface FrontierChartProps {
   points: FrontierPoint[];
 }
 
+const KIND_COLOR: Record<FrontierPoint["kind"], string> = {
+  min_vol: "var(--chart-2)",
+  max_sharpe: "var(--chart-3)",
+  user: "var(--chart-1)",
+};
+
 /** The frontier chart with labeled reference markers. */
 export function FrontierChart({ points }: FrontierChartProps) {
   const pct = (value: number): string => `${(value * 100).toFixed(1)}%`;
+  const curve = [...points].sort((a, b) => a.exp_vol - b.exp_vol);
   return (
-    <section
-      aria-label="Efficient frontier"
-      className="rounded-large border-1 border-default-200 bg-content1 p-4 shadow-small"
-    >
-      <header className="mb-2 flex items-center justify-between gap-2">
-        <h3 className="text-medium font-medium">Efficient frontier</h3>
-        <HowToRead text={HELP.frontierChart} />
-      </header>
-      <div data-testid="frontier-chart">
-        <div className="mb-2 flex flex-wrap gap-3 text-tiny text-default-600">
-          {points.map((point) => (
-            <span key={point.kind} className="rounded-small bg-default-100 px-2 py-0.5">
-              {kindLabel(point.kind)}: return {pct(point.exp_return)} · vol {pct(point.exp_vol)} ·
-              Sharpe {point.sharpe.toFixed(2)}
-            </span>
-          ))}
-        </div>
-        <ResponsiveContainer width="100%" height={260}>
-          <ScatterChart margin={{ top: 8, right: 16, bottom: 16, left: 8 }}>
-            <CartesianGrid strokeDasharray="3 3" />
-            <XAxis
-              type="number"
-              dataKey="exp_vol"
-              name="Volatility"
-              tickFormatter={pct}
-              label={{ value: "Expected volatility", position: "insideBottom", offset: -8 }}
-            />
-            <YAxis
-              type="number"
-              dataKey="exp_return"
-              name="Return"
-              tickFormatter={pct}
-              width={60}
-            />
-            <ZAxis range={[60, 60]} />
-            <Tooltip
-              content={({ payload }) => {
-                const point = payload?.[0]?.payload as FrontierPoint | undefined;
-                if (!point) return null;
-                const top = Object.entries(point.weights)
-                  .sort((a, b) => b[1] - a[1])
-                  .slice(0, 5)
-                  .map(([ticker, weight]) => `${ticker} ${formatWeight(weight)}`)
-                  .join(", ");
-                return (
-                  <div className="rounded-small border-1 border-default-200 bg-content1 p-2 text-tiny shadow-small">
-                    <div className="font-medium">{kindLabel(point.kind)}</div>
-                    <div>Return {pct(point.exp_return)} · Vol {pct(point.exp_vol)}</div>
-                    <div>Top holdings: {top}</div>
-                  </div>
-                );
-              }}
-            />
-            <Scatter data={points} fill="var(--heroui-primary)" />
+    <section aria-label="Efficient frontier" className="h-full">
+      <SectionCard
+        title="Efficient frontier"
+        as="h3"
+        icon={<ChartLine className="size-4.5" />}
+        help={HELP.frontierChart}
+        className="h-full"
+      >
+        <div data-testid="frontier-chart">
+          <div className="mb-3 grid gap-2 sm:grid-cols-3">
             {points.map((point) => (
-              <ReferenceDot
+              <div
                 key={point.kind}
-                x={point.exp_vol}
-                y={point.exp_return}
-                r={6}
-                fill="var(--heroui-primary)"
-                label={{ value: kindLabel(point.kind), position: "top", fontSize: 11 }}
-              />
+                className="bg-surface-secondary/60 rounded-xl px-3 py-2 text-xs"
+              >
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <span
+                    className="size-2.5 rounded-full"
+                    style={{ background: KIND_COLOR[point.kind] }}
+                    aria-hidden="true"
+                  />
+                  {kindLabel(point.kind)}
+                </div>
+                <div className="text-muted num mt-0.5">
+                  return {pct(point.exp_return)} · vol {pct(point.exp_vol)} ·
+                  Sharpe {point.sharpe.toFixed(2)}
+                </div>
+              </div>
             ))}
-          </ScatterChart>
-        </ResponsiveContainer>
-      </div>
+          </div>
+          <ResponsiveContainer width="100%" height={260}>
+            <ComposedChart
+              data={curve}
+              margin={{ top: 16, right: 16, bottom: 16, left: 0 }}
+            >
+              <CartesianGrid {...GRID_PROPS} vertical />
+              <XAxis
+                type="number"
+                dataKey="exp_vol"
+                name="Volatility"
+                tickFormatter={pct}
+                domain={["dataMin - 0.01", "dataMax + 0.01"]}
+                {...AXIS_PROPS}
+                label={{
+                  value: "Expected volatility",
+                  position: "insideBottom",
+                  offset: -10,
+                  fill: "var(--muted)",
+                  fontSize: 11,
+                }}
+              />
+              <YAxis
+                type="number"
+                dataKey="exp_return"
+                name="Return"
+                tickFormatter={pct}
+                width={52}
+                domain={["dataMin - 0.01", "dataMax + 0.01"]}
+                {...AXIS_PROPS}
+              />
+              <ZAxis range={[140, 140]} />
+              <Tooltip
+                cursor={{ strokeDasharray: "4 4", stroke: "var(--muted)" }}
+                content={({ payload }) => {
+                  const point = payload?.[0]?.payload as
+                    FrontierPoint | undefined;
+                  if (!point) return null;
+                  const top = Object.entries(point.weights)
+                    .sort((a, b) => b[1] - a[1])
+                    .slice(0, 5)
+                    .map(
+                      ([ticker, weight]) => `${ticker} ${formatWeight(weight)}`,
+                    )
+                    .join(", ");
+                  return (
+                    <div className="bg-overlay border-border/60 max-w-64 rounded-xl border px-3 py-2 text-xs shadow-lg">
+                      <div className="flex items-center gap-1.5 font-semibold">
+                        <span
+                          className="size-2 rounded-full"
+                          style={{ background: KIND_COLOR[point.kind] }}
+                        />
+                        {kindLabel(point.kind)}
+                      </div>
+                      <div className="num mt-1">
+                        Return {pct(point.exp_return)} · Vol{" "}
+                        {pct(point.exp_vol)} · Sharpe {point.sharpe.toFixed(2)}
+                      </div>
+                      <div className="text-muted mt-1">Top holdings: {top}</div>
+                    </div>
+                  );
+                }}
+              />
+              <Line
+                type="monotone"
+                dataKey="exp_return"
+                stroke="var(--accent)"
+                strokeOpacity={0.35}
+                strokeWidth={2}
+                strokeDasharray="6 4"
+                dot={false}
+                activeDot={false}
+                isAnimationActive={false}
+                legendType="none"
+                tooltipType="none"
+              />
+              {points.map((point) => (
+                <Scatter
+                  key={point.kind}
+                  name={kindLabel(point.kind)}
+                  data={[point]}
+                  fill={KIND_COLOR[point.kind]}
+                  stroke="var(--surface)"
+                  strokeWidth={2}
+                  isAnimationActive={false}
+                  label={{
+                    formatter: () => kindLabel(point.kind),
+                    position: "top",
+                    fontSize: 11,
+                    fill: "var(--foreground)",
+                    offset: 10,
+                  }}
+                />
+              ))}
+            </ComposedChart>
+          </ResponsiveContainer>
+        </div>
+      </SectionCard>
     </section>
   );
 }

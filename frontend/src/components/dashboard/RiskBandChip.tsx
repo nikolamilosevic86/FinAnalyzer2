@@ -2,31 +2,35 @@
  * RiskBandChip (P2.12, design §4.2): annualized-volatility bucket shown
  * as a chip with the exact number — never color-only (a11y rule).
  */
+import { Chip } from "@heroui/react";
+
 interface RiskBandChipProps {
   band: "Low" | "Moderate" | "High";
   /** Annualized volatility as a decimal fraction; null = unknown. */
   annualizedVol: number | null;
 }
 
-const BAND_TONE: Record<string, string> = {
-  Low: "bg-success-100 text-success-700",
-  Moderate: "bg-warning-100 text-warning-700",
-  High: "bg-danger-100 text-danger-700",
-};
+const BAND_COLOR = {
+  Low: "success",
+  Moderate: "warning",
+  High: "danger",
+} as const;
 
 export function RiskBandChip({ band, annualizedVol }: RiskBandChipProps) {
   return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-small px-1.5 py-0.5 text-tiny font-medium ${
-        BAND_TONE[band] ?? "bg-default-100 text-default-700"
-      }`}
+    <Chip
+      size="sm"
+      variant="soft"
+      color={BAND_COLOR[band] ?? "default"}
+      className="gap-1.5"
     >
+      <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
       <span>{band}</span>
-      <span className="tabular-nums opacity-80">
+      <span className="num opacity-75">
         {annualizedVol !== null && annualizedVol !== undefined
           ? `${(annualizedVol * 100).toFixed(1)}%`
           : "N/A"}
       </span>
-    </span>
+    </Chip>
   );
 }

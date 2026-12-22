@@ -4,13 +4,25 @@
  * The insider summary shows buys/sells/net with the exact numbers;
  * the copy hedges (insider selling has many benign reasons).
  */
+import { Person } from "@gravity-ui/icons";
+import { Avatar, Skeleton } from "@heroui/react";
 import { HELP } from "../../content/help";
-import { HowToRead } from "../charts/HowToRead";
 import { PanelErrorCard } from "../errors/PanelErrorCard";
 import { useExecutives } from "../../hooks/useCompany";
+import { EmptyState } from "../ui/EmptyState";
+import { SectionCard } from "../ui/SectionCard";
 
 interface ExecutivesPanelProps {
   ticker: string;
+}
+
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
 }
 
 export function ExecutivesPanel({ ticker }: ExecutivesPanelProps) {
@@ -27,60 +39,99 @@ export function ExecutivesPanel({ ticker }: ExecutivesPanelProps) {
   }
 
   const data = query.data;
+  const summary = data?.insider_summary ?? null;
+  const totalTrades = summary ? summary.buys_6m + summary.sells_6m : 0;
 
   return (
-    <section
-      aria-label="Executives and insider activity"
-      className="rounded-large border-1 border-default-200 bg-content1 p-4"
-    >
-      <header className="mb-2 flex items-center gap-2">
-        <h3 className="text-medium font-medium">Executives</h3>
-        <HowToRead text={HELP.insiderSummary} />
-      </header>
+    <section aria-label="Executives and insider activity" className="h-full">
+      <SectionCard
+        title="Executives"
+        as="h3"
+        icon={<Person className="size-4.5" />}
+        help={HELP.insiderSummary}
+        className="h-full"
+      >
+        {query.isLoading ? (
+          <Skeleton className="h-40 w-full rounded-2xl" />
+        ) : !data || !data.executives?.length ? (
+          <EmptyState height={160} icon={<Person className="size-5" />}>
+            {data?.reason ?? "No executive data available yet."}
+          </EmptyState>
+        ) : (
+          <div className="flex flex-col gap-4">
+            <ul className="flex flex-col gap-1">
+              {data.executives.map((executive) => (
+                <li
+                  key={executive.name}
+                  className="hover:bg-surface-secondary/60 flex items-center gap-3 rounded-xl px-2 py-1.5 transition-colors"
+                >
+                  <Avatar size="sm" color="accent" variant="soft">
+                    <Avatar.Fallback>
+                      {initials(executive.name)}
+                    </Avatar.Fallback>
+                  </Avatar>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium">
+                      {executive.name}
+                    </div>
+                    <div className="text-muted truncate text-xs">
+                      {executive.title ?? "Officer"}
+                      {executive.since !== null &&
+                        ` · since ${executive.since}`}
+                      {executive.age !== null && ` · age ${executive.age}`}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
 
-      {query.isLoading ? (
-        <div className="h-24 w-full rounded-medium bg-default-100 motion-safe:animate-pulse" />
-      ) : !data || data.executives.length === 0 ? (
-        <p className="text-small text-default-500">
-          {data?.reason ?? "No executive data available yet."}
-        </p>
-      ) : (
-        <>
-          <ul className="space-y-1">
-            {data.executives.map((executive) => (
-              <li key={executive.name} className="flex items-baseline justify-between gap-3">
-                <span className="text-small font-medium">{executive.name}</span>
-                <span className="text-tiny text-default-500">
-                  {executive.title ?? "Officer"}
-                  {executive.since !== null && ` · since ${executive.since}`}
-                  {executive.age !== null && ` · age ${executive.age}`}
-                </span>
-              </li>
-            ))}
-          </ul>
-
-          {data.insider_summary && (
-            <div className="mt-3 border-t-1 border-default-100 pt-2">
-              <p className="text-tiny font-medium text-default-600">
-                Insider activity, last 6 months
-              </p>
-              <p className="text-small tabular-nums">
-                {data.insider_summary.buys_6m} buys · {data.insider_summary.sells_6m} sells ·
-                net{" "}
-                <strong>
-                  {data.insider_summary.net_shares_6m > 0 ? "+" : ""}
-                  {data.insider_summary.net_shares_6m.toLocaleString("en-US")}
-                </strong>{" "}
-                shares
-              </p>
-              <p className="mt-1 text-tiny text-default-500">
-                Insider selling has many benign reasons (diversification,
-                taxes); treat this as context, not a signal.
-              </p>
-            </div>
-          )}
-        </>
-      )}
+            {summary && (
+              <div className="bg-surface-secondary/60 rounded-2xl p-4">
+                <p className="text-muted text-xs font-medium tracking-wide uppercase">
+                  Insider activity, last 6 months
+                </p>
+                <p className="num mt-1 text-sm">
+                  {summary.buys_6m} buys · {summary.sells_6m} sells · net{" "}
+                  <strong
+                    className={
+                      summary.net_shares_6m >= 0
+                        ? "text-success"
+                        : "text-danger"
+                    }
+                  >
+                    {summary.net_shares_6m > 0 ? "+" : ""}
+                    {summary.net_shares_6m.toLocaleString("en-US")}
+                  </strong>{" "}
+                  shares
+                </p>
+                {totalTrades > 0 && (
+                  <div
+                    className="mt-2 flex h-2 overflow-hidden rounded-full"
+                    aria-hidden="true"
+                  >
+                    <span
+                      className="bg-success h-full"
+                      style={{
+                        width: `${(summary.buys_6m / totalTrades) * 100}%`,
+                      }}
+                    />
+                    <span
+                      className="bg-danger h-full"
+                      style={{
+                        width: `${(summary.sells_6m / totalTrades) * 100}%`,
+                      }}
+                    />
+                  </div>
+                )}
+                <p className="text-muted mt-2 text-xs">
+                  Insider selling has many benign reasons (diversification,
+                  taxes); treat this as context, not a signal.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+      </SectionCard>
     </section>
   );
 }

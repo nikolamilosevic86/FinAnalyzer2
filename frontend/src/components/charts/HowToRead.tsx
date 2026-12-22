@@ -3,7 +3,8 @@
  * affordance. Copy lives in the central help-content module — never
  * inline per-screen strings.
  */
-import { useState } from "react";
+import { CircleQuestion } from "@gravity-ui/icons";
+import { Button, Popover } from "@heroui/react";
 
 interface HowToReadProps {
   /** Help copy from the central content module (`content/help.ts`). */
@@ -11,29 +12,31 @@ interface HowToReadProps {
 }
 
 /**
- * Small "?" button revealing the explanation popover on click.
+ * Small "?" icon button revealing the explanation popover on press.
  */
 export function HowToRead({ text }: HowToReadProps) {
-  const [open, setOpen] = useState(false);
   return (
-    <span className="relative inline-flex">
-      <button
-        type="button"
+    <Popover>
+      <Button
+        isIconOnly
+        size="sm"
+        variant="ghost"
         aria-label="How to read this"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="flex h-5 w-5 items-center justify-center rounded-full border-1 border-default-400 text-tiny text-default-500 hover:bg-default-100"
+        className="text-muted hover:text-accent size-7 min-w-7"
       >
-        ?
-      </button>
-      {open && (
-        <span
-          role="note"
-          className="absolute right-0 top-6 z-20 w-64 rounded-medium border-1 border-default-200 bg-content1 p-3 text-tiny text-default-700 shadow-medium"
-        >
-          {text}
-        </span>
-      )}
-    </span>
+        <CircleQuestion className="size-4" />
+      </Button>
+      <Popover.Content placement="bottom end" className="max-w-80">
+        <Popover.Dialog>
+          <Popover.Arrow />
+          <Popover.Heading className="mb-1 text-sm font-semibold">
+            How to read this
+          </Popover.Heading>
+          <p role="note" className="text-muted text-sm leading-relaxed">
+            {text}
+          </p>
+        </Popover.Dialog>
+      </Popover.Content>
+    </Popover>
   );
 }

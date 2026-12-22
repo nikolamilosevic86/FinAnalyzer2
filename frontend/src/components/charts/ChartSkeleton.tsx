@@ -1,15 +1,27 @@
 /**
  * Chart skeleton (P2.9): loading placeholder shown while data is pending.
- * Pure CSS shimmer — no animation when `prefers-reduced-motion` is set.
+ * Shimmer is disabled automatically under `prefers-reduced-motion`.
  */
-export function ChartSkeleton() {
+import { Skeleton } from "@heroui/react";
+
+const BARS = [38, 52, 44, 63, 58, 72, 66, 80, 74, 88, 70, 92];
+
+export function ChartSkeleton({ height = 256 }: { height?: number }) {
   return (
     <div
       data-testid="chart-skeleton"
-      className="flex h-64 w-full items-center justify-center rounded-medium bg-default-100 motion-safe:animate-pulse"
       aria-hidden="true"
+      className="bg-surface-secondary/50 relative flex w-full items-end gap-2 overflow-hidden rounded-2xl p-4"
+      style={{ height }}
     >
-      <span className="text-default-400 text-small">Loading chart…</span>
+      {BARS.map((h, i) => (
+        <Skeleton
+          key={i}
+          className="flex-1 rounded-md"
+          style={{ height: `${h}%` }}
+        />
+      ))}
+      <span className="sr-only">Loading chart…</span>
     </div>
   );
 }

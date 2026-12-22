@@ -6,7 +6,7 @@
  */
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { fetchWithRetry } from "../api/client";
-import type { RankingResponse } from "../api/types";
+import type { RankingResponse, RankingRow } from "../api/types";
 
 export interface RankingParams {
   page?: number;
@@ -20,9 +20,11 @@ export interface RankingParams {
 function buildQuery(params: RankingParams): string {
   const search = new URLSearchParams();
   if (params.page !== undefined) search.set("page", String(params.page));
-  if (params.pageSize !== undefined) search.set("page_size", String(params.pageSize));
+  if (params.pageSize !== undefined)
+    search.set("page_size", String(params.pageSize));
   if (params.sector) search.set("sector", params.sector);
-  if (params.minScore !== undefined) search.set("min_score", String(params.minScore));
+  if (params.minScore !== undefined)
+    search.set("min_score", String(params.minScore));
   if (params.universe) search.set("universe", params.universe);
   if (params.tickers) search.set("tickers", params.tickers);
   const query = search.toString();
@@ -46,7 +48,18 @@ export function useRanking(
       const response = await fetchWithRetry(
         `/api/v1/ranking${buildQuery(rest)}`,
       );
-      return (await response.json()) as RankingResponse;
+      const body = (await response.json()) as RankingResponse;
+      // The API emits snake_case `rank_change`; the UI reads `rankChange`.
+      return {
+        ...body,
+        rows: (body.rows ?? []).map((row) => {
+          const raw = row as RankingRow & { rank_change?: number | null };
+          return {
+            ...row,
+            rankChange: raw.rankChange ?? raw.rank_change ?? null,
+          };
+        }),
+      };
     },
     enabled,
   });

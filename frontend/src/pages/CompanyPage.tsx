@@ -7,6 +7,9 @@
  * Every metric carries HowToRead help; missing data renders N/A with
  * reason (§4.3 data-gap rules).
  */
+import { Briefcase, Check, Star, StarFill } from "@gravity-ui/icons";
+import { Button, Card, Chip, Skeleton } from "@heroui/react";
+import { useState } from "react";
 import { useCompany, useScoreBreakdown } from "../hooks/useCompany";
 import { PanelErrorCard } from "../components/errors/PanelErrorCard";
 import { PriceChart } from "../components/company/PriceChart";
@@ -20,13 +23,58 @@ import { AnalysisTabs } from "../components/company/AnalysisTabs";
 import { PeerPanel } from "../components/company/PeerPanel";
 import { RankChangeArrow } from "../components/company/RankChangeArrow";
 import { ConfidenceBadge } from "../components/dashboard/ConfidenceBadge";
+import { TickerAvatar } from "../components/dashboard/RankingTable";
+import { GRADE_COLOR } from "../components/charts/chartTheme";
+import { ScoreRing } from "../components/ui/ScoreRing";
 import { formatCurrency } from "../lib/format";
-import { addToWatchlist, isOnWatchlist, removeFromWatchlist } from "../lib/watchlist";
+import {
+  addToWatchlist,
+  isOnWatchlist,
+  removeFromWatchlist,
+} from "../lib/watchlist";
 import { addCandidate, isCandidate, removeCandidate } from "../lib/candidates";
-import { useState } from "react";
 
 interface CompanyPageProps {
   ticker: string;
+}
+
+/** 52-week range bar with the current price marker. */
+function RangeBar({
+  low,
+  high,
+  close,
+  currency,
+}: {
+  low: number;
+  high: number;
+  close: number;
+  currency: string;
+}) {
+  const pos =
+    high > low
+      ? Math.max(0, Math.min(100, ((close - low) / (high - low)) * 100))
+      : 50;
+  return (
+    <div className="w-full max-w-xs">
+      <div className="text-muted mb-1.5 flex justify-between text-[11px] font-medium tracking-wide uppercase">
+        <span>52-week range</span>
+        <span className="num">{pos.toFixed(0)}%</span>
+      </div>
+      <div
+        className="from-danger/50 via-warning/50 to-success/60 relative h-1.5 rounded-full bg-gradient-to-r"
+        aria-hidden="true"
+      >
+        <span
+          className="bg-foreground ring-surface absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2"
+          style={{ left: `${pos}%` }}
+        />
+      </div>
+      <div className="num text-muted mt-1 flex justify-between text-xs">
+        <span>{formatCurrency(low, currency)}</span>
+        <span>{formatCurrency(high, currency)}</span>
+      </div>
+    </div>
+  );
 }
 
 export function CompanyPage({ ticker }: CompanyPageProps) {
@@ -37,22 +85,25 @@ export function CompanyPage({ ticker }: CompanyPageProps) {
 
   if (query.isLoading) {
     return (
-      <div className="p-4" aria-busy="true">
-        <div className="h-8 w-64 rounded-medium bg-default-100 motion-safe:animate-pulse" />
-        <div className="mt-4 h-96 rounded-medium bg-default-100 motion-safe:animate-pulse" />
+      <div className="flex flex-col gap-6" aria-busy="true">
+        <Skeleton className="h-44 rounded-3xl" />
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Skeleton className="h-96 rounded-2xl" />
+          <Skeleton className="h-96 rounded-2xl" />
+        </div>
       </div>
     );
   }
 
   if (query.isError) {
     return (
-      <div className="p-4">
-        <PanelErrorCard
-          message={`Could not load the page for ${ticker}. The company may not be in the tracked universe.`}
-          correlationId={(query.error as { correlationId?: string }).correlationId ?? ""}
-          onRetry={() => void query.refetch()}
-        />
-      </div>
+      <PanelErrorCard
+        message={`Could not load the page for ${ticker}. The company may not be in the tracked universe.`}
+        correlationId={
+          (query.error as { correlationId?: string }).correlationId ?? ""
+        }
+        onRetry={() => void query.refetch()}
+      />
     );
   }
 
@@ -70,129 +121,207 @@ export function CompanyPage({ ticker }: CompanyPageProps) {
   );
 
   return (
-    <div className="space-y-6 p-4">
+    <div className="flex flex-col gap-6">
       {/* Section 1: header with profile + price meta */}
-      <header className="space-y-1">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="text-large font-semibold">
-            {profile.name}{" "}
-            <span className="text-default-500">({profile.ticker})</span>
-          </h1>
-          <span className="text-small text-default-500">
-            {profile.exchange ?? "—"} · {profile.sector ?? "Sector N/A"}
-            {profile.industry ? ` · ${profile.industry}` : ""}
-          </span>
-          <span className="flex gap-1">
-            {profile.is_sp500 && (
-              <span className="rounded-small bg-default-100 px-1.5 py-0.5 text-tiny text-default-600">
-                S&amp;P 500
-              </span>
-            )}
-            {profile.is_eurostoxx50 && (
-              <span className="rounded-small bg-default-100 px-1.5 py-0.5 text-tiny text-default-600">
-                Euro Stoxx 50
-              </span>
-            )}
-            {profile.is_dax && (
-              <span className="rounded-small bg-default-100 px-1.5 py-0.5 text-tiny text-default-600">
-                DAX
-              </span>
-            )}
-          </span>
-        </div>
-        <p className="text-small tabular-nums">
-          {price.close === null ? (
-            <span className="text-default-500" title={price.reason ?? undefined}>
-              Price N/A
-            </span>
-          ) : (
-            <>
-              <strong>{formatCurrency(price.close, profile.currency)}</strong>
-              {price.as_of && <span className="text-default-500"> · {price.as_of}</span>}
-              {price.week_52_low !== null && price.week_52_high !== null && (
-                <span className="text-default-500">
-                  {" "}
-                  · 52w {formatCurrency(price.week_52_low, profile.currency)} –{" "}
-                  {formatCurrency(price.week_52_high, profile.currency)}
+      <Card className="border-border/60 relative overflow-hidden border p-6">
+        <div
+          className="pointer-events-none absolute -top-24 -right-24 size-72 rounded-full opacity-60 blur-3xl"
+          style={{
+            background:
+              "radial-gradient(circle, var(--hero-glow-1), transparent 70%)",
+          }}
+          aria-hidden="true"
+        />
+        <header className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-start gap-4">
+            <TickerAvatar ticker={profile.ticker} size="lg" />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+                  {profile.name}{" "}
+                  <span className="text-muted font-normal">
+                    ({profile.ticker})
+                  </span>
+                </h1>
+              </div>
+              <div className="text-muted mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                <span>
+                  {profile.exchange ?? "—"} · {profile.sector ?? "Sector N/A"}
+                  {profile.industry ? ` · ${profile.industry}` : ""}
                 </span>
-              )}
-            </>
-          )}
-        </p>
-        {composite && (
-          <p
-            className="flex flex-wrap items-center gap-2 text-small"
-            data-testid="company-header-score"
-          >
-            <span className="tabular-nums">
-              Score <strong>{composite.score.toFixed(1)}</strong> ({composite.grade})
-            </span>
-            <ConfidenceBadge pillars={pillarScores} />
-            <span className="text-default-500">
-              rank #{composite.rank} <RankChangeArrow rankChange={composite.rank_change} />
-            </span>
-          </p>
-        )}
-        <button
-          type="button"
-          aria-pressed={onWatchlist}
-          data-testid="watchlist-toggle"
-          onClick={() => {
-            const next = onWatchlist
-              ? removeFromWatchlist(ticker)
-              : addToWatchlist(ticker);
-            setOnWatchlist(next.includes(ticker.toUpperCase()));
-          }}
-          className={`w-fit rounded-small border-1 px-3 py-1 text-small ${
-            onWatchlist
-              ? "border-warning-400 bg-warning-50 text-warning-700"
-              : "border-default-300 hover:bg-default-100"
-          }`}
-        >
-          {onWatchlist ? "★ On watchlist" : "☆ Add to watchlist"}
-        </button>
-        <button
-          type="button"
-          aria-pressed={candidate}
-          data-testid="candidate-toggle"
-          onClick={() => {
-            const next = candidate ? removeCandidate(ticker) : addCandidate(ticker);
-            setCandidate(next.includes(ticker.toUpperCase()));
-          }}
-          className={`w-fit rounded-small border-1 px-3 py-1 text-small ${
-            candidate
-              ? "border-primary-400 bg-primary-50 text-primary-700"
-              : "border-default-300 hover:bg-default-100"
-          }`}
-        >
-          {candidate ? "✓ Portfolio candidate" : "+ Add to portfolio candidates"}
-        </button>
-      </header>
+                {profile.is_sp500 && (
+                  <Chip size="sm" variant="soft">
+                    S&amp;P 500
+                  </Chip>
+                )}
+                {profile.is_eurostoxx50 && (
+                  <Chip size="sm" variant="soft">
+                    Euro Stoxx 50
+                  </Chip>
+                )}
+                {profile.is_dax && (
+                  <Chip size="sm" variant="soft">
+                    DAX
+                  </Chip>
+                )}
+              </div>
+              <div className="mt-4 flex flex-wrap items-end gap-x-8 gap-y-4">
+                <div className="num">
+                  {price.close === null ? (
+                    <span
+                      className="text-muted text-lg"
+                      title={price.reason ?? undefined}
+                    >
+                      Price N/A
+                    </span>
+                  ) : (
+                    <>
+                      <div className="text-3xl font-semibold tracking-tight">
+                        {formatCurrency(price.close, profile.currency)}
+                      </div>
+                      {price.as_of && (
+                        <div className="text-muted text-xs">
+                          Close · {price.as_of}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+                {price.close !== null &&
+                  price.week_52_low !== null &&
+                  price.week_52_high !== null && (
+                    <RangeBar
+                      low={price.week_52_low}
+                      high={price.week_52_high}
+                      close={price.close}
+                      currency={profile.currency}
+                    />
+                  )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col items-start gap-4 lg:items-end">
+            {composite && (
+              <div
+                className="bg-surface-secondary/70 flex items-center gap-4 rounded-2xl p-3 pr-5"
+                data-testid="company-header-score"
+              >
+                <ScoreRing
+                  value={composite.score}
+                  size={72}
+                  stroke={7}
+                  color={GRADE_COLOR[composite.grade] ?? "var(--accent)"}
+                >
+                  <span className="text-lg font-bold">{composite.grade}</span>
+                </ScoreRing>
+                <div className="flex flex-col gap-1">
+                  <span className="num text-sm">
+                    Score{" "}
+                    <strong className="text-xl">
+                      {composite.score.toFixed(1)}
+                    </strong>{" "}
+                    <span className="text-muted">({composite.grade})</span>
+                  </span>
+                  <div className="text-muted flex flex-wrap items-center gap-2 text-xs">
+                    <ConfidenceBadge pillars={pillarScores} />
+                    <span className="flex items-center gap-1">
+                      rank #{composite.rank}{" "}
+                      <RankChangeArrow rankChange={composite.rank_change} />
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant={onWatchlist ? "secondary" : "outline"}
+                aria-pressed={onWatchlist}
+                data-testid="watchlist-toggle"
+                onPress={() => {
+                  const next = onWatchlist
+                    ? removeFromWatchlist(ticker)
+                    : addToWatchlist(ticker);
+                  setOnWatchlist(next.includes(ticker.toUpperCase()));
+                }}
+                className={
+                  onWatchlist
+                    ? "bg-warning-soft text-warning-soft-foreground"
+                    : ""
+                }
+              >
+                {onWatchlist ? (
+                  <StarFill className="size-4" />
+                ) : (
+                  <Star className="size-4" />
+                )}
+                {onWatchlist ? "On watchlist" : "Add to watchlist"}
+              </Button>
+              <Button
+                size="sm"
+                variant={candidate ? "secondary" : "primary"}
+                aria-pressed={candidate}
+                data-testid="candidate-toggle"
+                onPress={() => {
+                  const next = candidate
+                    ? removeCandidate(ticker)
+                    : addCandidate(ticker);
+                  setCandidate(next.includes(ticker.toUpperCase()));
+                }}
+                className={
+                  candidate ? "bg-accent-soft text-accent-soft-foreground" : ""
+                }
+              >
+                {candidate ? (
+                  <Check className="size-4" />
+                ) : (
+                  <Briefcase className="size-4" />
+                )}
+                {candidate
+                  ? "Portfolio candidate"
+                  : "Add to portfolio candidates"}
+              </Button>
+            </div>
+          </div>
+        </header>
+      </Card>
 
       {/* Section 1/2: price chart + fundamentals grid */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        <PriceChart ticker={profile.ticker} currency={profile.currency} />
-        <FundamentalsGrid
-          metrics={data.fundamentals}
-          currency={profile.currency}
-          asOf={data.fundamentals_as_of}
-        />
+      <div className="grid gap-6 xl:grid-cols-5">
+        <div className="xl:col-span-3">
+          <PriceChart ticker={profile.ticker} currency={profile.currency} />
+        </div>
+        <div className="xl:col-span-2">
+          <FundamentalsGrid
+            metrics={data.fundamentals}
+            currency={profile.currency}
+            asOf={data.fundamentals_as_of}
+          />
+        </div>
       </div>
 
-      {/* Section 3: Graham intrinsic value */}
-      <IntrinsicValuePanel ticker={profile.ticker} currency={profile.currency} />
-
-      {/* Section 4: score breakdown */}
-      <ScoreBreakdown ticker={profile.ticker} />
+      {/* Sections 3 + 4: Graham intrinsic value, score breakdown */}
+      <div className="grid gap-6 xl:grid-cols-5">
+        <div className="xl:col-span-2">
+          <IntrinsicValuePanel
+            ticker={profile.ticker}
+            currency={profile.currency}
+          />
+        </div>
+        <div className="xl:col-span-3">
+          <ScoreBreakdown ticker={profile.ticker} />
+        </div>
+      </div>
 
       {/* Section 5: news & sentiment */}
       <NewsPanel ticker={profile.ticker} />
 
-      {/* Section 6: analysts */}
-      <AnalystPanel ticker={profile.ticker} currency={profile.currency} />
-
-      {/* Section 7: executives + insider summary */}
-      <ExecutivesPanel ticker={profile.ticker} />
+      {/* Sections 6 + 7: analysts, executives */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <AnalystPanel ticker={profile.ticker} currency={profile.currency} />
+        <ExecutivesPanel ticker={profile.ticker} />
+      </div>
 
       {/* Section 8: analysis tabs */}
       <AnalysisTabs ticker={profile.ticker} />

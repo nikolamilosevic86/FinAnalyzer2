@@ -5,6 +5,12 @@
  * [Retry] and [Back to dashboard]; the navbar lives outside the boundary
  * and always survives.
  */
+import {
+  ArrowLeft,
+  ArrowsRotateRight,
+  TriangleExclamation,
+} from "@gravity-ui/icons";
+import { Button } from "@heroui/react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
 interface RouteErrorBoundaryProps {
@@ -53,31 +59,34 @@ export class RouteErrorBoundary extends Component<
   render(): ReactNode {
     if (this.state.hasError) {
       return (
-        <div
-          role="alert"
-          className="m-4 flex flex-col items-center gap-3 rounded-large border-1 border-danger-300 bg-danger-50 p-8 text-danger-700"
-        >
-          <h2 className="text-large font-medium">Something went wrong</h2>
-          {this.props.ticker && (
-            <p className="text-small">
-              The page for <strong>{this.props.ticker}</strong> failed to load.
-            </p>
-          )}
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={this.handleRetry}
-              className="rounded-small border-1 border-current px-3 py-1 text-small hover:bg-default-100"
-            >
-              Retry
-            </button>
-            <button
-              type="button"
-              onClick={this.handleBack}
-              className="rounded-small border-1 border-current px-3 py-1 text-small hover:bg-default-100"
-            >
-              Back to dashboard
-            </button>
+        <div className="mx-auto max-w-2xl px-4 py-16">
+          <div
+            role="alert"
+            className="bg-surface border-danger/30 flex flex-col items-center gap-4 rounded-3xl border p-10 text-center shadow-sm"
+          >
+            <span className="bg-danger-soft text-danger-soft-foreground grid size-14 place-items-center rounded-2xl">
+              <TriangleExclamation className="size-7" />
+            </span>
+            <h2 className="text-xl font-semibold tracking-tight">
+              Something went wrong
+            </h2>
+            {this.props.ticker && (
+              <p className="text-muted text-sm">
+                The page for{" "}
+                <strong className="text-foreground">{this.props.ticker}</strong>{" "}
+                failed to load.
+              </p>
+            )}
+            <div className="flex gap-2">
+              <Button variant="primary" onPress={this.handleRetry}>
+                <ArrowsRotateRight className="size-4" />
+                Retry
+              </Button>
+              <Button variant="secondary" onPress={this.handleBack}>
+                <ArrowLeft className="size-4" />
+                Back to dashboard
+              </Button>
+            </div>
           </div>
         </div>
       );

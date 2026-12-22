@@ -6,6 +6,7 @@
  * scored taxonomy; source links carry rel="noopener noreferrer" because
  * they are external and attacker-influenceable (working agreement §2).
  */
+import { ArrowUpRightFromSquare } from "@gravity-ui/icons";
 import type { NewsFeedItem as NewsFeedItemType } from "../../api/news";
 import {
   formatScore,
@@ -17,52 +18,75 @@ interface NewsFeedItemProps {
   item: NewsFeedItemType;
 }
 
+const LABEL_TONE: Record<string, string> = {
+  positive: "bg-success-soft text-success-soft-foreground",
+  negative: "bg-danger-soft text-danger-soft-foreground",
+  neutral: "bg-default text-muted",
+};
+
+const LABEL_BAR: Record<string, string> = {
+  positive: "bg-success",
+  negative: "bg-danger",
+  neutral: "bg-border",
+};
+
 export function NewsFeedItem({ item }: NewsFeedItemProps) {
   const { sentiment } = item;
+  const label = sentimentLabel(sentiment.score);
   return (
     <article
       data-testid={`news-item-${item.news_id}`}
-      className="border-b-1 border-default-100 py-3 last:border-b-0"
+      className="group hover:bg-surface-secondary/60 relative flex items-start gap-3 rounded-xl px-3 py-3 transition-colors"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <a
-            href={item.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-small font-medium text-default-900 hover:underline"
-          >
-            {item.title}
-          </a>
-          <p className="mt-0.5 text-tiny text-default-500">
-            {item.publisher ?? "Unknown source"} ·{" "}
-            {item.published_at.slice(0, 10)}
-          </p>
-          {sentiment.aspects.length > 0 && (
-            <ul className="mt-1 flex flex-wrap gap-1" aria-label="News aspects">
-              {sentiment.aspects.map((aspect) => (
-                <li
-                  key={aspect.aspect}
-                  className="rounded-small bg-default-100 px-1.5 py-0.5 text-tiny text-default-600"
-                >
-                  {aspect.aspect}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        <div
-          className="shrink-0 text-right"
-          aria-label={`Sentiment ${sentimentLabel(sentiment.score)} ${formatScore(sentiment.score)}`}
+      <span
+        className={`mt-1 h-10 w-1 shrink-0 rounded-full ${LABEL_BAR[label]}`}
+        aria-hidden="true"
+      />
+      <div className="min-w-0 flex-1">
+        <a
+          href={item.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="group-hover:text-accent inline-flex items-start gap-1.5 text-sm font-medium leading-snug transition-colors"
         >
-          <span aria-hidden="true">{sentimentEmoji(sentiment.score)}</span>{" "}
-          <span className="text-small font-medium tabular-nums">
+          {item.title}
+          <ArrowUpRightFromSquare
+            className="mt-0.5 size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-60"
+            aria-hidden="true"
+          />
+        </a>
+        <p className="text-muted mt-1 text-xs">
+          {item.publisher ?? "Unknown source"} ·{" "}
+          {item.published_at.slice(0, 10)}
+        </p>
+        {sentiment.aspects.length > 0 && (
+          <ul className="mt-2 flex flex-wrap gap-1" aria-label="News aspects">
+            {sentiment.aspects.map((aspect) => (
+              <li
+                key={aspect.aspect}
+                className="bg-surface-tertiary text-muted rounded-md px-1.5 py-0.5 text-[11px] font-medium"
+              >
+                {aspect.aspect}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div
+        className={`flex shrink-0 flex-col items-end rounded-xl px-2.5 py-1.5 ${LABEL_TONE[label]}`}
+        aria-label={`Sentiment ${label} ${formatScore(sentiment.score)}`}
+      >
+        <span className="flex items-center gap-1">
+          <span aria-hidden="true" className="text-[10px]">
+            {sentimentEmoji(sentiment.score)}
+          </span>
+          <span className="num text-sm font-semibold">
             {formatScore(sentiment.score)}
           </span>
-          <span className="block text-tiny text-default-500">
-            {sentimentLabel(sentiment.score)}
-          </span>
-        </div>
+        </span>
+        <span className="text-[10px] font-medium uppercase tracking-wide">
+          {label}
+        </span>
       </div>
     </article>
   );

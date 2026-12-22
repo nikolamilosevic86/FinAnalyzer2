@@ -1,7 +1,7 @@
 # FinAnalyzer 2 — Agent Working Agreement
 
 Project documentation: the linked series under `docs/` (start at `docs/index.md`) — user guide, architecture, data sources, methodology, ML/NLP pipeline, API reference, operations, decisions log, glossary. The original monolithic design document `design/product-design.md` remains as the historical design narrative; when the two disagree, `docs/` wins and the design doc should be updated to match.
-Stack: **Python 3.12 / FastAPI** backend (`backend/`), **React 18 + TypeScript / HeroUI** frontend (`frontend/`), PostgreSQL, **Podman** containers.
+Stack: **Python 3.12 / FastAPI** backend (`backend/`), **React 19 + TypeScript / HeroUI v3** frontend (`frontend/`), PostgreSQL, **Podman** containers.
 Locked decisions (2026-12-21): free-tier data only; rule-based narratives (optional free NVIDIA NIM behind a feature flag); **no auth in v1**; universe = US screen + Euro Stoxx 50 + DAX; CLI-only backtests; Podman deployment.
 
 These rules apply to **every** code change. When a rule conflicts with speed, the rule wins.

@@ -10,14 +10,19 @@ interface RankChangeArrowProps {
 
 export function RankChangeArrow({ rankChange }: RankChangeArrowProps) {
   if (rankChange === null || rankChange === undefined || rankChange === 0) {
-    return <span className="text-default-400">—</span>;
+    return <span className="text-muted">—</span>;
   }
+  const up = rankChange > 0;
   return (
     <span
-      className="tabular-nums"
-      aria-label={`rank ${rankChange > 0 ? "up" : "down"} ${Math.abs(rankChange)}`}
+      className={`num inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-xs font-semibold ${
+        up
+          ? "bg-success-soft text-success-soft-foreground"
+          : "bg-danger-soft text-danger-soft-foreground"
+      }`}
+      aria-label={`rank ${up ? "up" : "down"} ${Math.abs(rankChange)}`}
     >
-      <span aria-hidden="true">{rankChange > 0 ? "▲ " : "▼ "}</span>
+      <span aria-hidden="true">{up ? "▲ " : "▼ "}</span>
       {Math.abs(rankChange)}
     </span>
   );

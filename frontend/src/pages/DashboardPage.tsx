@@ -5,13 +5,26 @@
  * skeletons while loading, PanelErrorCard on failure, freshness banner,
  * CSV export of the current view.
  */
-import { useState } from "react";
+import { ArrowDownToLine, Clock, Star } from "@gravity-ui/icons";
+import {
+  Button,
+  Card,
+  Chip,
+  Pagination,
+  SearchField,
+  Skeleton,
+} from "@heroui/react";
+import { useMemo, useState } from "react";
 import { useRanking } from "../hooks/useRanking";
 import { HELP } from "../content/help";
 import { HowToRead } from "../components/charts/HowToRead";
 import { PanelErrorCard } from "../components/errors/PanelErrorCard";
+import { DashboardInsights } from "../components/dashboard/DashboardInsights";
 import { RankingTable } from "../components/dashboard/RankingTable";
 import { exportRankingCsvDownload } from "../components/dashboard/csv";
+import { EmptyState } from "../components/ui/EmptyState";
+import { PageHeader } from "../components/ui/PageHeader";
+import { Segmented } from "../components/ui/Segmented";
 import type { RankingRow } from "../api/types";
 
 const VISIBLE_COLUMNS = [
@@ -23,6 +36,14 @@ const VISIBLE_COLUMNS = [
   "dividendYield",
 ] as const;
 
+type Universe = "sp500" | "europe" | "all";
+
+const UNIVERSES = [
+  { value: "sp500", label: "S&P 500" },
+  { value: "europe", label: "Europe" },
+  { value: "all", label: "All" },
+] as const;
+
 interface DashboardPageProps {
   /** Called when the user opens a company page from a ranking row. */
   onOpenCompany?: (ticker: string) => void;
@@ -30,6 +51,33 @@ interface DashboardPageProps {
   tickerFilter?: string[];
   /** Custom empty-state message (e.g. the empty watchlist). */
   emptyMessage?: string;
+  /** Page title (defaults to the ranked dashboard). */
+  title?: string;
+  description?: string;
+}
+
+/** Compact list of page numbers with ellipses around the current page. */
+function pageWindow(current: number, total: number): (number | "…")[] {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = new Set([1, total, current - 1, current, current + 1]);
+  const sorted = [...pages]
+    .filter((p) => p >= 1 && p <= total)
+    .sort((a, b) => a - b);
+  const out: (number | "…")[] = [];
+  sorted.forEach((p, i) => {
+    if (i > 0 && p - (sorted[i - 1] as number) > 1) out.push("…");
+    out.push(p);
+  });
+  return out;
+}
+
+function formatComputedAt(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
 }
 
 /**
@@ -40,9 +88,12 @@ export function DashboardPage({
   onOpenCompany,
   tickerFilter,
   emptyMessage,
+  title = "Ranked dashboard",
+  description = "Every company scored on six pillars — value, quality, Graham, ML, sentiment and analysts — and ranked by composite score.",
 }: DashboardPageProps = {}) {
-  const [universe, setUniverse] = useState<"sp500" | "europe" | "all">("sp500");
+  const [universe, setUniverse] = useState<Universe>("sp500");
   const [page, setPage] = useState(1);
+  const [query, setQuery] = useState("");
   // An explicitly empty filter (empty watchlist) must NOT fall through to
   // the unfiltered ranking — distinguish "no filter" from "empty filter".
   const filterActive = tickerFilter !== undefined;
@@ -54,119 +105,203 @@ export function DashboardPage({
     enabled: !(filterActive && tickerFilter.length === 0),
   });
 
+  const rows: RankingRow[] = useMemo(() => data?.rows ?? [], [data]);
+  const visibleRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter(
+      (row) =>
+        row.ticker.toLowerCase().includes(q) ||
+        row.name.toLowerCase().includes(q) ||
+        (row.sector ?? "").toLowerCase().includes(q),
+    );
+  }, [rows, query]);
+
+  const header = (
+    <PageHeader
+      eyebrow={filterActive ? "Your list" : "Overview"}
+      title={title}
+      help={<HowToRead text={HELP.score} />}
+      description={description}
+      actions={
+        <>
+          {!filterActive && (
+            <Segmented
+              aria-label="Universe"
+              value={universe}
+              options={UNIVERSES}
+              onChange={(value) => {
+                setUniverse(value);
+                setPage(1); // a smaller universe may not have this page
+              }}
+            />
+          )}
+          <Button
+            size="sm"
+            variant="secondary"
+            onPress={() =>
+              exportRankingCsvDownload(
+                visibleRows,
+                VISIBLE_COLUMNS,
+                "ranking.csv",
+              )
+            }
+            aria-label="Export ranking as CSV"
+            isDisabled={visibleRows.length === 0}
+          >
+            <ArrowDownToLine className="size-4" />
+            Export CSV
+          </Button>
+        </>
+      }
+    />
+  );
+
   if (isLoading) {
     return (
-      <div className="p-4" aria-busy="true">
-        <div className="h-8 w-64 rounded-medium bg-default-100 motion-safe:animate-pulse" />
-        <div className="mt-4 h-96 rounded-medium bg-default-100 motion-safe:animate-pulse" />
+      <div className="flex flex-col gap-6" aria-busy="true">
+        {header}
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-28 rounded-2xl" />
+          ))}
+        </div>
+        <Skeleton className="h-96 rounded-2xl" />
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="p-4">
+      <div className="flex flex-col gap-6">
+        {header}
         <PanelErrorCard
           message="Couldn't load the ranking. The data service may be starting up."
-          correlationId={(error as { correlationId?: string }).correlationId ?? ""}
+          correlationId={
+            (error as { correlationId?: string }).correlationId ?? ""
+          }
           onRetry={() => void refetch()}
         />
       </div>
     );
   }
 
-  const rows: RankingRow[] = data?.rows ?? [];
-
   // Empty filter (e.g. empty watchlist): show the empty state immediately,
   // before the loading/rows branches can render the unfiltered universe.
-  if (filterActive && tickerFilter.length === 0 && emptyMessage) {
+  if (
+    (filterActive && tickerFilter.length === 0 && emptyMessage) ||
+    (rows.length === 0 && emptyMessage)
+  ) {
     return (
-      <div className="p-4">
-        <p className="rounded-medium border-1 border-default-200 bg-content1 p-6 text-small text-default-500">
-          {emptyMessage}
-        </p>
+      <div className="flex flex-col gap-6">
+        {header}
+        <Card className="border-border/60 border p-2">
+          <EmptyState icon={<Star className="size-5" />} height={220}>
+            <p className="text-foreground font-medium">{emptyMessage}</p>
+          </EmptyState>
+        </Card>
       </div>
     );
   }
 
-  if (rows.length === 0 && emptyMessage) {
-    return (
-      <div className="p-4">
-        <p className="rounded-medium border-1 border-default-200 bg-content1 p-6 text-small text-default-500">
-          {emptyMessage}
-        </p>
-      </div>
-    );
-  }
+  const totalPages = data
+    ? Math.max(1, Math.ceil(data.total / data.page_size))
+    : 1;
 
   return (
-    <div className="p-4">
-      <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h1 className="text-large font-semibold">Ranked dashboard</h1>
-          <HowToRead text={HELP.score} />
+    <div className="flex flex-col gap-6">
+      {header}
+
+      <DashboardInsights rows={rows} total={data?.total ?? rows.length} />
+
+      <Card className="border-border/60 gap-4 border p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold tracking-tight">Rankings</h2>
+            {data && data.total > 0 && (
+              <>
+                <Chip size="sm" variant="soft" color="accent">
+                  {data.total} companies
+                </Chip>
+                <span className="text-muted flex items-center gap-1 text-xs">
+                  <Clock className="size-3.5" />
+                  <span>
+                    run {data.run_id} · computed{" "}
+                    {formatComputedAt(data.computed_at)}
+                  </span>
+                </span>
+              </>
+            )}
+          </div>
+          <SearchField
+            aria-label="Filter companies"
+            value={query}
+            onChange={setQuery}
+            className="w-full sm:w-64"
+          >
+            <SearchField.Group>
+              <SearchField.SearchIcon />
+              <SearchField.Input placeholder="Filter by ticker, name, sector…" />
+              <SearchField.ClearButton />
+            </SearchField.Group>
+          </SearchField>
         </div>
-        <div className="flex items-center gap-2">
-          <label className="text-small text-default-600" htmlFor="universe-select">
-            Universe
-          </label>
-          <select
-            id="universe-select"
-            value={universe}
-            onChange={(event) => {
-              setUniverse(event.target.value as "sp500" | "europe" | "all");
-              setPage(1); // a smaller universe may not have this page
-            }}
-            className="rounded-small border-1 border-default-300 bg-content1 px-2 py-1 text-small"
-          >
-            <option value="sp500">S&amp;P 500</option>
-            <option value="europe">Europe</option>
-            <option value="all">All</option>
-          </select>
-          <button
-            type="button"
-            onClick={() =>
-              exportRankingCsvDownload(rows, VISIBLE_COLUMNS, "ranking.csv")
-            }
-            className="rounded-small border-1 border-default-300 px-3 py-1 text-small hover:bg-default-100"
-            aria-label="Export ranking as CSV"
-          >
-            Export CSV
-          </button>
-        </div>
-      </header>
 
-      {data && data.total > 0 && (
-        <p className="mb-2 text-tiny text-default-500">
-          {data.total} companies · run {data.run_id} · computed {data.computed_at}
-        </p>
-      )}
+        {visibleRows.length === 0 ? (
+          <EmptyState height={160}>
+            No companies match “{query}” on this page.
+          </EmptyState>
+        ) : (
+          <RankingTable
+            rows={visibleRows}
+            onOpenCompany={onOpenCompany ?? (() => undefined)}
+          />
+        )}
 
-      <RankingTable rows={rows} onOpenCompany={onOpenCompany ?? (() => undefined)} />
-
-      {data && data.total > data.page_size && (
-        <nav className="mt-3 flex items-center gap-2" aria-label="Pagination">
-          <button
-            type="button"
-            disabled={page <= 1}
-            onClick={() => setPage((value) => Math.max(1, value - 1))}
-            className="rounded-small border-1 border-default-300 px-3 py-1 text-small disabled:opacity-40"
-          >
-            Previous
-          </button>
-          <span className="text-small text-default-600">
-            Page {data.page} of {Math.ceil(data.total / data.page_size)}
-          </span>
-          <button
-            type="button"
-            disabled={page >= Math.ceil(data.total / data.page_size)}
-            onClick={() => setPage((value) => value + 1)}
-            className="rounded-small border-1 border-default-300 px-3 py-1 text-small disabled:opacity-40"
-          >
-            Next
-          </button>
-        </nav>
-      )}
+        {data && data.total > data.page_size && (
+          <Pagination className="justify-between" aria-label="Pagination">
+            <Pagination.Summary>
+              Page {data.page} of {totalPages}
+            </Pagination.Summary>
+            <Pagination.Content>
+              <Pagination.Item>
+                <Pagination.Previous
+                  isDisabled={page <= 1}
+                  onPress={() => setPage((value) => Math.max(1, value - 1))}
+                >
+                  <Pagination.PreviousIcon />
+                  <span>Previous</span>
+                </Pagination.Previous>
+              </Pagination.Item>
+              {pageWindow(page, totalPages).map((p, i) =>
+                p === "…" ? (
+                  <Pagination.Item key={`e-${i}`}>
+                    <Pagination.Ellipsis />
+                  </Pagination.Item>
+                ) : (
+                  <Pagination.Item key={p}>
+                    <Pagination.Link
+                      isActive={p === page}
+                      onPress={() => setPage(p)}
+                    >
+                      {p}
+                    </Pagination.Link>
+                  </Pagination.Item>
+                ),
+              )}
+              <Pagination.Item>
+                <Pagination.Next
+                  isDisabled={page >= totalPages}
+                  onPress={() => setPage((value) => value + 1)}
+                >
+                  <span>Next</span>
+                  <Pagination.NextIcon />
+                </Pagination.Next>
+              </Pagination.Item>
+            </Pagination.Content>
+          </Pagination>
+        )}
+      </Card>
     </div>
   );
 }

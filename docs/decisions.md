@@ -17,6 +17,12 @@ All previously open questions were decided on 2026-12-21. Recorded so implementa
 | 7 | Risk-profile calibration | **Keep reasonable defaults** (γ = 8/4/2/1, target vols 10/15/20%) | Recalibration possible later via the backtest harness |
 | 8 | Deployment | **Podman** (rootless, daemonless), installed as part of setup | `podman-compose` runs the full stack |
 
+### 1.1 Later decisions
+
+| # | Decision | Choice | Why / alternatives considered |
+|---|----------|--------|-------------------------------|
+| 9 | Frontend UI stack | **HeroUI v3 on React 19 + Tailwind v4**; full UI rewrite using HeroUI components, shared `components/ui/` primitives, and theme-aware Recharts (CSS-variable palette, shared tooltip) with light/dark toggle | HeroUI was mandated but the scaffold never actually used it. v3 is the current release, needs React 19 and Tailwind v4, and removes the `--legacy-peer-deps` workaround. Alternatives: staying on HeroUI v2 / React 18 (deprecated line, kept the peer-dep hack); another component library (conflicts with the mandated design system); a second chart library (rejected — Recharts stays the single chart library) |
+
 ## 2. Risks & mitigations
 
 | Risk | Impact | Mitigation |

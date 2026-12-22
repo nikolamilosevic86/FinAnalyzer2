@@ -125,7 +125,7 @@ cd backend
 .venv/bin/mypy app
 
 # Frontend (from frontend/)
-npm ci --legacy-peer-deps
+npm ci
 npm test
 npm run lint && npx tsc -b
 

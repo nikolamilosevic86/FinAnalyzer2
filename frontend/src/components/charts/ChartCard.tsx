@@ -8,17 +8,21 @@
  */
 import { useId } from "react";
 import {
+  Area,
+  AreaChart,
   CartesianGrid,
-  Line,
-  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
+import { SectionCard } from "../ui/SectionCard";
+import { EmptyState } from "../ui/EmptyState";
+import { InlineError } from "../ui/InlineError";
 import { DataTableFallback, type FallbackPoint } from "./DataTableFallback";
 import { ChartSkeleton } from "./ChartSkeleton";
-import { HowToRead } from "./HowToRead";
+import { ChartTooltip } from "./ChartTooltip";
+import { AXIS_PROPS, GRID_PROPS, prefersReducedMotion } from "./chartTheme";
 import { lttbDownsample } from "./downsample";
 
 interface ChartCardProps {
@@ -58,81 +62,75 @@ export function ChartCard({
   maxPoints = 400,
 }: ChartCardProps) {
   const labelId = useId();
-  const reducedMotion =
-    typeof window !== "undefined" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const gradientId = `cc-${labelId.replace(/:/g, "")}`;
+  const reducedMotion = prefersReducedMotion();
 
   return (
-    <section
-      aria-label={title}
-      className="rounded-large border-1 border-default-200 bg-content1 p-4 shadow-small"
-    >
-      <header className="mb-2 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h3 className="text-medium font-medium">{title}</h3>
-          {asOf && (
-            <span className="rounded-small bg-default-100 px-2 py-0.5 text-tiny text-default-500">
-              as of {asOf}
-            </span>
-          )}
-        </div>
-        {howToRead && <HowToRead text={howToRead} />}
-      </header>
-
-      {isLoading ? (
-        <ChartSkeleton />
-      ) : error ? (
-        <div
-          role="alert"
-          className="flex h-64 w-full flex-col items-center justify-center gap-2 rounded-medium bg-warning-50 text-warning-700"
-        >
-          <p className="text-small">{error}</p>
-          {onRetry && (
-            <button
-              type="button"
-              onClick={onRetry}
-              className="rounded-small border-1 border-warning-500 px-3 py-1 text-small hover:bg-warning-100"
+    <section aria-label={title}>
+      <SectionCard title={title} as="h3" asOf={asOf} help={howToRead}>
+        {isLoading ? (
+          <ChartSkeleton />
+        ) : error ? (
+          <InlineError message={error} onRetry={onRetry} />
+        ) : !points || points.length === 0 ? (
+          <EmptyState>No data available for this chart yet.</EmptyState>
+        ) : (
+          <>
+            <div
+              role="img"
+              aria-label={ariaLabel ?? title}
+              aria-labelledby={ariaLabel ? undefined : labelId}
+              data-reduced-motion={reducedMotion ? "true" : "false"}
             >
-              Retry
-            </button>
-          )}
-        </div>
-      ) : !points || points.length === 0 ? (
-        <div className="flex h-64 w-full items-center justify-center rounded-medium bg-default-50">
-          <p className="text-small text-default-500">
-            No data available for this chart yet.
-          </p>
-        </div>
-      ) : (
-        <>
-          <div
-            role="img"
-            aria-label={ariaLabel ?? title}
-            aria-labelledby={ariaLabel ? undefined : labelId}
-            data-reduced-motion={reducedMotion ? "true" : "false"}
-          >
-            <span id={labelId} className="sr-only">
-              {title}
-            </span>
-            <ResponsiveContainer width="100%" height={256}>
-              <LineChart data={lttbDownsample(points, maxPoints, yKey)}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--heroui-default-200)" />
-                <XAxis dataKey={xKey} tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Line
-                  type="monotone"
-                  dataKey={yKey}
-                  stroke="var(--heroui-primary-500)"
-                  dot={false}
-                  isAnimationActive={!reducedMotion}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-          <DataTableFallback caption={title} points={points} xKey={xKey} yKey={yKey} />
-        </>
-      )}
+              <span id={labelId} className="sr-only">
+                {title}
+              </span>
+              <ResponsiveContainer width="100%" height={256}>
+                <AreaChart
+                  data={lttbDownsample(points, maxPoints, yKey)}
+                  margin={{ top: 8, right: 8, left: -8, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                      <stop
+                        offset="0%"
+                        stopColor="var(--accent)"
+                        stopOpacity={0.35}
+                      />
+                      <stop
+                        offset="100%"
+                        stopColor="var(--accent)"
+                        stopOpacity={0}
+                      />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid {...GRID_PROPS} />
+                  <XAxis dataKey={xKey} {...AXIS_PROPS} minTickGap={32} />
+                  <YAxis {...AXIS_PROPS} width={48} domain={["auto", "auto"]} />
+                  <Tooltip
+                    content={<ChartTooltip />}
+                    cursor={{ stroke: "var(--accent)", strokeDasharray: "4 4" }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey={yKey}
+                    stroke="var(--accent)"
+                    strokeWidth={2}
+                    fill={`url(#${gradientId})`}
+                    isAnimationActive={!reducedMotion}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+            <DataTableFallback
+              caption={title}
+              points={points}
+              xKey={xKey}
+              yKey={yKey}
+            />
+          </>
+        )}
+      </SectionCard>
     </section>
   );
 }

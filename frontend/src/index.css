@@ -1,0 +1,177 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+
+/* FinAnalyzer theme: indigo accent, emerald/rose for gains/losses, softer radius. */
+@layer theme {
+  :root,
+  .light,
+  [data-theme="light"] {
+    --accent: oklch(0.56 0.21 276);
+    --accent-foreground: oklch(0.99 0 0);
+    --success: oklch(0.68 0.16 158);
+    --danger: oklch(0.63 0.21 18);
+    --warning: oklch(0.77 0.16 70);
+    --radius: 0.625rem;
+    --background: oklch(0.975 0.004 270);
+    --chart-1: oklch(0.56 0.21 276);
+    --chart-2: oklch(0.68 0.16 158);
+    --chart-3: oklch(0.74 0.16 60);
+    --chart-4: oklch(0.63 0.21 18);
+    --chart-5: oklch(0.66 0.15 220);
+    --chart-6: oklch(0.6 0.2 320);
+    --chart-grid: oklch(0.9 0.005 270);
+    --hero-glow-1: oklch(0.85 0.09 276 / 0.55);
+    --hero-glow-2: oklch(0.88 0.09 160 / 0.45);
+  }
+
+  .dark,
+  [data-theme="dark"] {
+    --accent: oklch(0.68 0.17 276);
+    --accent-foreground: oklch(0.99 0 0);
+    --success: oklch(0.74 0.15 158);
+    --danger: oklch(0.69 0.19 18);
+    --warning: oklch(0.8 0.15 75);
+    --background: oklch(0.16 0.012 275);
+    --surface: oklch(0.205 0.013 275);
+    --surface-secondary: oklch(0.245 0.013 275);
+    --surface-tertiary: oklch(0.28 0.013 275);
+    --overlay: oklch(0.23 0.013 275);
+    --chart-1: oklch(0.7 0.17 276);
+    --chart-2: oklch(0.74 0.15 158);
+    --chart-3: oklch(0.8 0.15 70);
+    --chart-4: oklch(0.69 0.19 18);
+    --chart-5: oklch(0.74 0.13 220);
+    --chart-6: oklch(0.7 0.18 320);
+    --chart-grid: oklch(0.3 0.012 275);
+    --hero-glow-1: oklch(0.4 0.14 276 / 0.35);
+    --hero-glow-2: oklch(0.42 0.1 160 / 0.22);
+  }
+}
+
+@theme inline {
+  --font-sans:
+    "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    sans-serif;
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+}
+
+@layer base {
+  html {
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans min-h-screen;
+    background-image:
+      radial-gradient(
+        60rem 30rem at 0% -10%,
+        var(--hero-glow-1),
+        transparent 70%
+      ),
+      radial-gradient(
+        50rem 26rem at 100% -5%,
+        var(--hero-glow-2),
+        transparent 70%
+      );
+    background-repeat: no-repeat;
+    background-attachment: fixed;
+  }
+
+  ::selection {
+    background: color-mix(in oklch, var(--accent) 30%, transparent);
+  }
+}
+
+@layer utilities {
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .text-gradient {
+    background: linear-gradient(120deg, var(--accent), var(--success));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .glass {
+    background: color-mix(in oklch, var(--background) 72%, transparent);
+    backdrop-filter: saturate(180%) blur(14px);
+    -webkit-backdrop-filter: saturate(180%) blur(14px);
+  }
+}
+
+/* Data tables: a light, airy finance-style table. */
+@layer components {
+  .fa-table {
+    @apply w-full border-separate border-spacing-0 text-sm;
+  }
+
+  .fa-table thead th {
+    @apply bg-surface-secondary text-muted px-3 py-2.5 text-left text-xs font-medium tracking-wide uppercase first:rounded-l-xl last:rounded-r-xl;
+  }
+
+  .fa-table tbody td {
+    @apply border-separator border-b px-3 py-3 align-middle;
+  }
+
+  .fa-table tbody tr:last-child td {
+    @apply border-b-0;
+  }
+
+  .fa-table tbody tr.fa-row-hover:hover td {
+    @apply bg-surface-secondary/60;
+  }
+}
+
+@layer components {
+  .fa-steps {
+    @apply flex flex-col gap-3;
+    counter-reset: step;
+  }
+
+  .fa-step {
+    @apply flex gap-3;
+    counter-increment: step;
+  }
+
+  .fa-step::before {
+    @apply bg-accent-soft text-accent-soft-foreground grid size-6 shrink-0 place-items-center rounded-full text-xs font-bold;
+    content: counter(step);
+  }
+}
+
+/* Recharts polish */
+.recharts-wrapper,
+.recharts-surface {
+  outline: none;
+}
+
+.recharts-cartesian-axis-tick-value {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.recharts-legend-item-text {
+  color: var(--foreground) !important;
+  font-size: 12px;
+}
+
+.recharts-default-tooltip {
+  border-radius: 0.75rem !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
