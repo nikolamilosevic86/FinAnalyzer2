@@ -57,6 +57,11 @@ export function NewsPanel({ ticker }: NewsPanelProps) {
     ? items.filter((item) => item.published_at.slice(0, 10) === selectedDay)
     : items;
 
+  // Respect the OS reduced-motion preference for chart animations.
+  const prefersReducedMotion =
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
   return (
     <section aria-label={`News and sentiment for ${ticker}`} className="space-y-3">
       <div className="flex items-center justify-between gap-2">
@@ -101,7 +106,7 @@ export function NewsPanel({ ticker }: NewsPanelProps) {
                 dataKey="article_count"
                 name="article_count"
                 fill="var(--heroui-default-300)"
-                isAnimationActive={!window.matchMedia("(prefers-reduced-motion: reduce)").matches}
+                isAnimationActive={!prefersReducedMotion}
                 onClick={(data: { payload?: { date?: string } }) => {
                   const day = data?.payload?.date;
                   if (day) setSelectedDay(day === selectedDay ? null : day);
@@ -115,7 +120,7 @@ export function NewsPanel({ ticker }: NewsPanelProps) {
                 name="mean_sentiment"
                 stroke="var(--heroui-primary)"
                 dot={false}
-                isAnimationActive={!window.matchMedia("(prefers-reduced-motion: reduce)").matches}
+                isAnimationActive={!prefersReducedMotion}
               />
             </ComposedChart>
           </ResponsiveContainer>

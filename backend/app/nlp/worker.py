@@ -90,8 +90,11 @@ async def score_pending_news(
         batch_size: How many items to score per model call.
 
     Returns:
-        A :class:`WorkerResult`; on model failure ``scored`` is 0, the
-        items remain unscored, and ``error`` carries the reason.
+        A :class:`WorkerResult`. On model failure the failing batch (and
+        everything after it) remains unscored: ``scored`` counts only the
+        batches committed before the failure, ``failed`` counts the items
+        in the failing batch, and ``error`` carries the reason. The items
+        stay pending and are retried on the next run.
     """
     sentiment = sentiment_service if sentiment_service is not None else SentimentService()
     aspects = aspect_service if aspect_service is not None else AspectService()

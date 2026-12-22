@@ -33,6 +33,7 @@ node_modules/
 frontend/dist/
 frontend/build/
 frontend/.vite/
+frontend/coverage/
 *.tsbuildinfo
 .eslintcache
 npm-debug.log*
