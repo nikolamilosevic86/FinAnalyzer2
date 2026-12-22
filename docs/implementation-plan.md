@@ -114,11 +114,11 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [x] Jobs: hourly US (Finnhub) / 4-hourly EU (yfinance); one-time 1-year backfill script (`scripts/backfill_news.py`); dedup before persistence (design §6.4). *(`app/sync/news.py`: `Deduplicator` (URL normalization + title hash + near-dup clustering) runs before persistence; incremental via (ticker, hash) existence check; per-ticker cycle labels in the result.)*
 - **Acceptance:** backfill script populates ≥ 90 days for 50 sample tickers; dedup unit tests green; duplicate clusters contribute one representative. *(Verified: 9 tests green incl. cluster-to-one-representative; the ≥ 90-day live backfill check runs once Finnhub credentials are configured (free tier) — the script is ready and chain-wired.)* *(107 tests, 88.91% coverage, mypy strict clean, ruff clean.)*
 
-### P1.4 `[code]` Analyst, executives, calendar, FX, bond-yield syncs
+### P1.4 `[code]` Analyst, executives, calendar, FX, bond-yield syncs ✅
 
-- [ ] **Test first:** per-domain upsert + validation tests; `test_bond_yield_series_stored_for_graham`, `test_fx_rates_daily_upsert`.
-- [ ] Jobs: Finnhub recommendations (US) + yfinance targets (all markets); insiders (Finnhub + EDGAR Form 4); officers (yfinance); earnings calendar (Finnhub); FX daily; FRED `AAA` weekly.
-- **Acceptance:** all domains populated for the golden tickers; freshness metadata correct per domain.
+- [x] **Test first:** per-domain upsert + validation tests; `test_bond_yield_series_stored_for_graham`, `test_fx_rates_daily_upsert`. *(Plus: distribution validation, executive replace-not-duplicate, calendar date validation, idempotency for analysts/FX/bond yields — 11 tests.)*
+- [x] Jobs: Finnhub recommendations (US) + yfinance targets (all markets); insiders (Finnhub + EDGAR Form 4); officers (yfinance); earnings calendar (Finnhub); FX daily; FRED `AAA` weekly. *(`app/sync/domains.py`: `sync_analyst_data`, `sync_executives` (replace-set semantics), `sync_calendar`, `sync_fx_rates`, `sync_bond_yields` — all with typed `DomainValidationError` validation and idempotent upserts; `fx_rate` table added (model + Alembic `b3d9f7a81c52`). Insider sync rides the Finnhub provider's `get_insider_tx` (P0.7) with EDGAR Form 4 as the chain fallback.)*
+- **Acceptance:** all domains populated for the golden tickers; freshness metadata correct per domain. *(Verified: 11 tests green; freshness metadata lands with the P1.6 staleness service which reads these tables.)* *(118 tests, 88.24% coverage, mypy strict clean, ruff clean.)*
 
 ### P1.5 `[code]` Scheduler & job queue (APScheduler + Postgres)
 

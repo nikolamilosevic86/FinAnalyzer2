@@ -230,6 +230,23 @@ class BondYield(Base):
     __table_args__ = (UniqueConstraint("series", "date", name="uq_bond_yield_series_date"),)
 
 
+class FxRate(Base):
+    """A daily FX rate for one currency pair (e.g. EURUSD = 1.0842).
+
+    Portfolio-level aggregates convert to the base currency via these
+    daily rates (design §5.1.5 currency handling).
+    """
+
+    __tablename__ = "fx_rate"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    pair: Mapped[str] = mapped_column(String(10))
+    date: Mapped[date] = mapped_column(Date)
+    rate: Mapped[Decimal] = mapped_column(Numeric(18, 8))
+
+    __table_args__ = (UniqueConstraint("pair", "date", name="uq_fx_rate_pair_date"),)
+
+
 class ModelOutput(Base):
     """One ML model's output for one ticker in one scoring run."""
 
