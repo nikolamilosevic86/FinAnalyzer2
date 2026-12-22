@@ -15,6 +15,9 @@ dependencies = [
     "httpx>=0.28",
     "yfinance>=0.2.51",
     "APScheduler>=3.10,<4",
+    "scikit-learn>=1.6",
+    "lightgbm>=4.5",
+    "shap>=0.46",
 ]
 
 [project.optional-dependencies]

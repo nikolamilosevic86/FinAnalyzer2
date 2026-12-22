@@ -227,11 +227,11 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 **Exit criteria:** ML pillar live; validation report (AUC, decile spread) committed.
 
-### P3.1 `[data]` Feature builder (design §6.1)
+### P3.1 `[data]` Feature builder (design §6.1) ✅
 
-- [ ] **Test first:** `test_features_point_in_time` (statement fields lagged by `filed_at` — a feature at date t must not see data filed after t), `test_original_8_features_present_and_log_transformed`, `test_sector_relative_zscores_match_reference`, `test_graham_mos_included_as_feature`, `test_feature_matrix_versioned`.
-- [ ] `ml/features.py`: the 8 paper features + extension set (valuation z-scores, Graham MoS, profitability, growth, momentum, risk) → versioned matrix.
-- **Acceptance:** point-in-time test proves no look-ahead (the classic silent bug); feature matrix reproducible from a fixed DB snapshot.
+- [x] **Test first:** `test_features_point_in_time` (statement fields lagged by `filed_at` — a feature at date t must not see data filed after t), `test_original_8_features_present_and_log_transformed`, `test_sector_relative_zscores_match_reference`, `test_graham_mos_included_as_feature`, `test_feature_matrix_versioned`. *(Plus: period-end + 90-day conservative fallback when `filed_at` is absent, unfiled statements fall back to the prior year's known values, missing statements → None never 0, missing cross-section → None, MoS None without price, momentum/vol degradation on short history, reproducibility contract, empty-rows typed error — 14 tests.)*
+- [x] `ml/features.py`: the 8 paper features + extension set (valuation z-scores, Graham MoS, profitability, growth, momentum, risk) → versioned matrix. *(Market cap and price log-transformed; z-scores exclude non-positive values from cross-sections; Altman Z from statement concepts with market cap enriched; `FEATURE_SET_VERSION = "features-v1"` stored on the matrix; stable column order = paper features then extensions.)*
+- **Acceptance:** point-in-time test proves no look-ahead (the classic silent bug); feature matrix reproducible from a fixed DB snapshot. *(Verified: 14 tests green incl. the two-sided point-in-time proof (before filing → FY2023 EPS 4.0, after → FY2024 EPS 5.0); 246 tests, 86.49% coverage, mypy strict clean, ruff clean.)*
 
 ### P3.2 `[data]` Label construction & training pipeline
 
