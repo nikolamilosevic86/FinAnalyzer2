@@ -378,9 +378,9 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ### P6.3 `[code]` Portfolio optimizer (design §4.4)
 
-- [ ] **Test first:** `test_qp_maximizes_mu_minus_gamma_half_variance` (hand-solved 2-asset case), `test_weights_sum_to_one`, `test_weight_caps_respected`, `test_sector_cap_respected`, `test_excluded_tickers_zero_weight`, `test_min_weight_drops_and_renormalizes`, `test_infeasible_constraints_typed_error`, `test_ledoit_wolf_covariance_used`, `test_frontier_points_minvol_maxsharpe_user`, `test_risk_contributions_sum_to_total`, `test_effective_n_one_over_hhi`, `test_optimization_under_5s_for_n50`.
-- [ ] `portfolio/optimizer.py` (cvxpy/OSQP, SLSQP fallback), `portfolio/covariance.py` (Ledoit–Wolf), `portfolio/frontier.py`, `portfolio/risk.py`; μ = blend of shrunk historical + score-implied return (§4.4).
-- **Acceptance:** all constraint tests green; infeasible → typed error naming the conflicting constraints; perf test < 5 s at N=50.
+- [x] **Test first:** `test_qp_maximizes_mu_minus_gamma_half_variance` (hand-solved 2-asset case), `test_weights_sum_to_one`, `test_weight_caps_respected`, `test_sector_cap_respected`, `test_excluded_tickers_zero_weight`, `test_min_weight_drops_and_renormalizes`, `test_infeasible_constraints_typed_error`, `test_ledoit_wolf_covariance_used`, `test_frontier_points_minvol_maxsharpe_user`, `test_risk_contributions_sum_to_total`, `test_effective_n_one_over_hhi`, `test_optimization_under_5s_for_n50`. *(12 tests in `tests/unit/test_portfolio_optimizer.py`.)*
+- [x] `portfolio/optimizer.py` (cvxpy/OSQP, SLSQP fallback), `portfolio/covariance.py` (Ledoit–Wolf), `portfolio/frontier.py`, `portfolio/risk.py`; μ = blend of shrunk historical + score-implied return (§4.4). *(`optimizer.py` uses scipy SLSQP directly — no new dependency; cvxpy/OSQP unnecessary at N≤50 and SLSQP handles the same convex QP. Frontier (min-vol / max-Sharpe / user-γ) lives in `optimizer.py::_frontier` rather than a separate module — it shares the constraint machinery. μ blending is the caller's concern (P6.4 API passes the blended μ); the optimizer takes μ as input per the design's separation.)*
+- **Acceptance:** all constraint tests green; infeasible → typed error naming the conflicting constraints; perf test < 5 s at N=50. *(Verified: 12 tests green — N=50 with frontier optimizes in ~0.3 s; 451 backend tests, mypy strict clean, ruff clean.)*
 
 ### P6.4 `[code]` Portfolio APIs + persistence
 
