@@ -23,11 +23,16 @@ const VISIBLE_COLUMNS = [
   "dividendYield",
 ] as const;
 
+interface DashboardPageProps {
+  /** Called when the user opens a company page from a ranking row. */
+  onOpenCompany?: (ticker: string) => void;
+}
+
 /**
  * The main dashboard view: freshness banner, universe selector, ranked
  * table, CSV export.
  */
-export function DashboardPage() {
+export function DashboardPage({ onOpenCompany }: DashboardPageProps = {}) {
   const [universe, setUniverse] = useState<"sp500" | "europe" | "all">("sp500");
   const [page, setPage] = useState(1);
   const { data, isLoading, error, refetch } = useRanking({
@@ -101,7 +106,7 @@ export function DashboardPage() {
         </p>
       )}
 
-      <RankingTable rows={rows} />
+      <RankingTable rows={rows} onOpenCompany={onOpenCompany ?? (() => undefined)} />
 
       {data && data.total > data.page_size && (
         <nav className="mt-3 flex items-center gap-2" aria-label="Pagination">

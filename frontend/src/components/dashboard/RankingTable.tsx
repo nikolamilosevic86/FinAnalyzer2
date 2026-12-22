@@ -13,6 +13,8 @@ import { ScoreBadge } from "./ScoreBadge";
 
 interface RankingTableProps {
   rows: RankingRow[];
+  /** Called when the user opens a company page from a row (optional). */
+  onOpenCompany?: (ticker: string) => void;
 }
 
 type SortKey = "score" | "ticker" | "name";
@@ -25,7 +27,7 @@ function formatYield(value: number | null | undefined): string {
   return `${(value * 100).toFixed(1)}%`;
 }
 
-export function RankingTable({ rows }: RankingTableProps) {
+export function RankingTable({ rows, onOpenCompany }: RankingTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>("score");
   const [expanded, setExpanded] = useState<string | null>(null);
 
@@ -77,7 +79,18 @@ export function RankingTable({ rows }: RankingTableProps) {
               className="border-b-1 border-default-100 hover:bg-default-50"
             >
               <td data-testid="ranking-ticker" className="p-2 font-medium">
-                {row.ticker}
+                {onOpenCompany ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCompany(row.ticker)}
+                    className="hover:underline"
+                    aria-label={`open ${row.ticker} company page`}
+                  >
+                    {row.ticker}
+                  </button>
+                ) : (
+                  row.ticker
+                )}
               </td>
               <td className="p-2">{row.name}</td>
               <td className="p-2">

@@ -15,6 +15,8 @@ export const HELP = {
     "Change in rank versus the previous published scoring run. ▲ means the company moved up; ▼ means it moved down.",
   priceChart:
     "The line shows the adjusted close price (splits and dividends handled). Full data points are available in the table below the chart for screen readers.",
+  priceChartCompany:
+    "The line shows the adjusted close (splits and dividends handled); SMA50/SMA200 are 50- and 200-day moving averages of that close. Toggle the sentiment overlay to see daily news sentiment on the same timeline.",
   csvExport:
     "Downloads exactly what you see: the current filters, sort order, and visible columns.",
   sentimentChart:
@@ -23,4 +25,20 @@ export const HELP = {
     "Document sentiment from FinBERT: P(positive) − P(negative), from −1 (very negative) to +1 (very positive). 🟢 above +0.15, ⚪ between, 🔴 below −0.15. Model estimates, not advice.",
   aspectChips:
     "Aspects are the news topics the model detected (Earnings, Guidance, Litigation/Regulatory, …). Each chip's polarity follows the headline's sentiment.",
+  fundamentalsGrid:
+    "Each metric is shown against the median of same-sector companies: ▲ means the company is above the sector median, ▼ below, ● at it. For valuation multiples lower is usually better; for yields higher is better. N/A means the data source did not provide the metric.",
+  intrinsicValue:
+    "Graham's revised formula V = EPS × (8.5 + 2g) × 4.4 / Y estimates intrinsic value from trailing earnings, capped growth (−5% to +15%), and the AAA bond yield. The margin of safety is (V − price) / V: positive means the model estimates the price is below intrinsic value. A rule-of-thumb estimate, not advice.",
+  scoreBreakdown:
+    "Each pillar shows its normalized 0–100 score, its weight in the composite, and the raw inputs behind it. Expand a pillar to see exactly which numbers produced the score — nothing is hidden.",
+  analystDistribution:
+    "How covering analysts rate the stock, from strong buy to strong sell. The mean target is the average price target; low/high show the range. Fewer than 5 analysts is flagged as low coverage.",
+  insiderSummary:
+    "Net shares bought minus sold by company insiders (officers and directors) over the last six months, from regulatory filings. Insider selling has many benign reasons (diversification, taxes); treat this as context, not a signal.",
+  peers:
+    "Companies in the same sector with their latest composite scores. Same-sector comparison controls for industry-wide effects — a 60 in a strong sector means something different than a 60 in a weak one.",
+  modelVotes:
+    "Each ML model estimates the probability the stock returns ≥10% over one year. When the models disagree (probabilities more than 0.2 apart) the disagreement is shown, never averaged away. Model estimates, not advice.",
+  analysisTabs:
+    "Short-term lists upcoming earnings events and the current news-sentiment state. Long-term shows the ML model votes and the composite score. All numbers are model estimates based on historical data — not predictions or advice.",
 } as const;

@@ -8,6 +8,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { DashboardPage } from "./pages/DashboardPage";
+import { CompanyPage } from "./pages/CompanyPage";
 import { RouteErrorBoundary } from "./components/errors/RouteErrorBoundary";
 
 /**
@@ -37,6 +38,7 @@ const NAV_ITEMS = ["Dashboard", "Portfolio", "Compare", "Watchlist"] as const;
  */
 export default function App() {
   const [active, setActive] = useState<(typeof NAV_ITEMS)[number]>("Dashboard");
+  const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
   const queryClient = useAppQueryClient();
 
   return (
@@ -63,8 +65,23 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <RouteErrorBoundary>
-          {active === "Dashboard" ? <DashboardPage /> : (
+        <RouteErrorBoundary ticker={selectedTicker ?? ""}>
+          {selectedTicker !== null ? (
+            <>
+              <div className="px-4 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setSelectedTicker(null)}
+                  className="rounded-small border-1 border-default-300 px-3 py-1 text-small hover:bg-default-100"
+                >
+                  ← Back to dashboard
+                </button>
+              </div>
+              <CompanyPage ticker={selectedTicker} />
+            </>
+          ) : active === "Dashboard" ? (
+            <DashboardPage onOpenCompany={setSelectedTicker} />
+          ) : (
             <div className="p-8 text-default-500">
               {active} view lands with the next milestone.
             </div>
