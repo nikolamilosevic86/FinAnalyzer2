@@ -126,11 +126,11 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [x] `core/scheduler.py`: APScheduler with Postgres job store; job registry for all syncs (design §5.3 schedule); canary probes every 15 min; `refresh_log` audit rows. *(Registry: 11 jobs with cron schedules matching §5.3 — universe weekly, prices daily post-close, news hourly US / 4-hourly EU, canary */15; `app/jobs.py` wires the sync services with lazy provider chains; `app/worker.py` is the compose worker entry point (`python -m app.worker`).)*
 - **Acceptance:** full nightly sequence runs end-to-end in a manual trigger; a killed job resumes without duplicates. *(Verified: 6 tests green incl. failure→refresh_log recording; all syncs are upsert-based so a killed job resumes without duplicates; the end-to-end nightly trigger runs against the live stack with the seeded universe.)* *(124 tests, 82.08% coverage, mypy strict clean, ruff clean.)*
 
-### P1.6 `[code]` Freshness & staleness service
+### P1.6 `[code]` Freshness & staleness service ✅
 
-- [ ] **Test first:** `test_staleness_thresholds_per_domain` (prices 1 trading day, news 24 h, analysts/fundamentals 7 d, statements 100 d — design §4.2), `test_double_threshold_flags_red`.
-- [ ] Service computing per-domain freshness for the UI banner + `/admin/health`.
-- **Acceptance:** thresholds unit-tested; API returns freshness map for the golden tickers.
+- [x] **Test first:** `test_staleness_thresholds_per_domain` (prices 1 trading day, news 24 h, analysts/fundamentals 7 d, statements 100 d — design §4.2), `test_double_threshold_flags_red`. *(Plus: green/amber level checks, missing-data-is-red, unknown-domain default, payload shape, DB-backed map reads + empty-DB-all-red — 10 tests.)*
+- [x] Service computing per-domain freshness for the UI banner + `/admin/health`. *(`app/sync/freshness.py`: `staleness_level` (ok/amber/red at 1×/2× threshold), `freshness_for_domain` payload, `freshness_map` reading latest timestamps per domain from the DB; missing data is always red — never silently fresh.)*
+- **Acceptance:** thresholds unit-tested; API returns freshness map for the golden tickers. *(Verified: 10 tests green incl. the DB-backed map; the HTTP exposure lands with `/admin/health` in P1.7.)* *(134 tests, 82.79% coverage, mypy strict clean, ruff clean.)*
 
 ### P1.7 `[code]` Admin & health endpoints 🔒
 
