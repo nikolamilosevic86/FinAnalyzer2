@@ -97,14 +97,14 @@ describe("App shell", () => {
     expect(screen.getByRole("navigation", { name: "Primary" })).toBeInTheDocument();
   });
 
-  it("switches to a placeholder view for Portfolio", async () => {
+  it("switches to the Portfolio Builder page", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(JSON.stringify(RANKING_RESPONSE), { status: 200 }),
     );
     render(<App />);
     await userEvent.click(screen.getByRole("button", { name: "Portfolio" }));
     await waitFor(() => {
-      expect(screen.getByText(/Portfolio view lands/i)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /optimize/i })).toBeInTheDocument();
     });
   });
 });

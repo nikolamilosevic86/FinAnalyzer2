@@ -41,4 +41,14 @@ export const HELP = {
     "Each ML model estimates the probability the stock returns ≥10% over one year. When the models disagree (probabilities more than 0.2 apart) the disagreement is shown, never averaged away. Model estimates, not advice.",
   analysisTabs:
     "Short-term lists upcoming earnings events and the current news-sentiment state. Long-term shows the ML model votes and the composite score. All numbers are model estimates based on historical data — not predictions or advice.",
+  portfolioWizard:
+    "The optimizer picks N names from the scored pool to maximize expected return minus risk aversion × half the variance, subject to your caps. The per-name cap limits any single position; the sector cap limits industry concentration; the liquidity floor excludes names that trade too little to build a position. Model estimates, not advice.",
+  portfolioMetrics:
+    "Expected return and volatility are annualized model estimates (the return blends recent history with the score-implied anchor). The Sharpe ratio is return per unit of risk. Effective positions (1/HHI of the weights) expresses concentration in plain terms: 8.0 means the portfolio behaves like 8 equal positions.",
+  allocationTable:
+    "Each row is one holding: its weight in the portfolio, its sector, and its share of total portfolio risk. A share of risk above the weight means the position contributes more risk than its size suggests (concentration); a negative share means the position historically reduces portfolio risk (a diversifier). Model estimates, not advice.",
+  frontierChart:
+    "The efficient frontier shows the return/volatility trade-off: Min vol is the lowest-risk mix, Max Sharpe the best return per unit of risk, and Your portfolio the optimizer's pick for your risk aversion. Hover a marker for its top holdings. Historical estimates, not predictions.",
+  correlationHeatmap:
+    "How the holdings' returns move together, from −1 (opposite) to +1 (identical). Lower correlations between holdings mean better diversification. Based on the last year of daily returns; correlations change over time.",
 } as const;

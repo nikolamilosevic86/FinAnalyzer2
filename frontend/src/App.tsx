@@ -10,6 +10,7 @@ import { useState } from "react";
 import { DashboardPage } from "./pages/DashboardPage";
 import { CompanyPage } from "./pages/CompanyPage";
 import { ComparePage } from "./pages/ComparePage";
+import { PortfolioPage } from "./pages/PortfolioPage";
 import { RouteErrorBoundary } from "./components/errors/RouteErrorBoundary";
 import { loadWatchlist } from "./lib/watchlist";
 
@@ -92,6 +93,8 @@ export default function App() {
             <DashboardPage onOpenCompany={openCompany} />
           ) : active === "Compare" ? (
             <ComparePage />
+          ) : active === "Portfolio" ? (
+            <PortfolioPage />
           ) : active === "Watchlist" ? (
             <DashboardPage
               onOpenCompany={openCompany}
