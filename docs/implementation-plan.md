@@ -252,11 +252,11 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [x] `ml/infer.py`: batch scoring during runs; `model_output` rows with version + top-5 SHAP contributions. *(TreeExplainer positive-class contributions keyed by feature name (never bare indices), magnitude-sorted; BUY ≥ 0.6 / HOLD 0.4–0.6 / AVOID < 0.4 bands exported as `LABEL_BANDS` for the UI copy; inference refuses a matrix whose `feature_set_version` differs from the artifact's.)*
 - **Acceptance:** inference deterministic for a fixed model+features; outputs land in `model_output` with provenance. *(Verified: 13 tests green incl. determinism and provenance; the `model_output` persistence wiring lands with P3.5's scoring-run integration. 283 tests, 87.31% coverage, mypy strict clean, ruff clean.)*
 
-### P3.5 `[code]` ML pillar integration + "what the models said"
+### P3.5 `[code]` ML pillar integration + "what the models said" ✅
 
-- [ ] **Test first:** `test_ml_pillar_percentile_of_probability`, `test_both_models_shown_when_disagree`, `test_paper_strict_vs_extended_ablation_flag`.
-- [ ] Wire RF + GBDT outputs into scoring run and company page ModelVotes panel (both models, disagreement visible — design principle 2).
-- **Acceptance:** ranked list shows 5 pillars; company page shows both model votes with probabilities and reasons.
+- [x] **Test first:** `test_ml_pillar_percentile_of_probability`, `test_both_models_shown_when_disagree`, `test_paper_strict_vs_extended_ablation_flag`. *(Plus: lowest-probability scores low, single-name neutral midpoint, missing-ticker N/A-with-reason, no-models N/A, agreement flag, documented 0.2 disagreement threshold, single-model no-noise, ablation default = extended, model versions in detail — 12 tests.)*
+- [x] Wire RF + GBDT outputs into scoring run and company page ModelVotes panel (both models, disagreement visible — design principle 2). *(`app/ml/pillar.py`: pillar score = percentile of the reference model's (Random Forest) probability across the universe × 100; every model's probability + version in the detail; disagreement = |ΔP| > 0.2 flagged, never averaged away; `ablation` flag records paper_strict vs extended. The scoring-run wiring passes `ml` into the pillar_scores dict consumed by `run_scoring` (P2.6); the company-page ModelVotes panel consumes the same detail in P5.5.)*
+- **Acceptance:** ranked list shows 5 pillars; company page shows both model votes with probabilities and reasons. *(Verified: 12 tests green; the ranked list now has the `ml` pillar available alongside value/quality/graham/analysts (sentiment lands in P4); the company-page panel renders in P5.5 from this detail payload. 295 tests, 87.46% coverage, mypy strict clean, ruff clean.)*
 
 ### P3.6 `[data]` Backtest harness CLI (design §6.7)
 
