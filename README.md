@@ -97,6 +97,23 @@ podman-compose -f deploy/podman-compose.yaml up -d   # api, worker, postgres, fr
 
 Host ports avoid common conflicts: postgres **5433**, api **8001**, frontend **8080**. The `worker` service runs the APScheduler job registry (`python -m app.worker`) — nightly syncs, hourly US / 4-hourly EU news, and 15-minute canary probes.
 
+After changing frontend/backend code, rebuild the affected image so the stack serves the new bundle:
+
+```bash
+podman-compose -f deploy/podman-compose.yaml build frontend && \
+podman-compose -f deploy/podman-compose.yaml up -d frontend
+```
+
+### Browser smoke tests (Playwright)
+
+Three coarse browser-level checks run against the live stack (they catch CSS-visibility and wiring bugs that component tests structurally miss):
+
+```bash
+cd frontend
+npx playwright test                                  # against the vite dev server
+SMOKE_BASE_URL=http://localhost:8080 npx playwright test   # against the compose stack
+```
+
 CI enforces lint, typecheck, tests, and the ≥ 70% coverage gate on both sides for every PR (see `.github/workflows/ci.yml`).
 
 ## Documentation

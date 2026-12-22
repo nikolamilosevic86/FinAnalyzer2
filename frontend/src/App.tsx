@@ -117,6 +117,20 @@ export default function App() {
             </div>
           )}
         </RouteErrorBoundary>
+        <footer
+          role="contentinfo"
+          className="mt-8 border-t-1 border-default-200 px-4 py-3 text-tiny text-default-500"
+        >
+          <p>
+            FinAnalyzer 2 is an information and research tool — <strong>not financial
+            advice</strong>. Model outputs are probabilistic and may be wrong; you are
+            responsible for your own investment decisions.
+          </p>
+          <p className="mt-1">
+            Data: SEC EDGAR · Finnhub · yfinance · FRED (free tiers, may be delayed or
+            incomplete). Scores are model estimates from historical data.
+          </p>
+        </footer>
       </div>
     </QueryClientProvider>
   );
