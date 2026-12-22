@@ -58,7 +58,7 @@ plugins = ["pydantic.mypy"]
 files = ["app"]
 
 [[tool.mypy.overrides]]
-module = ["yfinance.*", "structlog.*", "apscheduler.*"]
+module = ["yfinance.*", "structlog.*", "apscheduler.*", "sklearn.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

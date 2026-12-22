@@ -233,11 +233,11 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [x] `ml/features.py`: the 8 paper features + extension set (valuation z-scores, Graham MoS, profitability, growth, momentum, risk) → versioned matrix. *(Market cap and price log-transformed; z-scores exclude non-positive values from cross-sections; Altman Z from statement concepts with market cap enriched; `FEATURE_SET_VERSION = "features-v1"` stored on the matrix; stable column order = paper features then extensions.)*
 - **Acceptance:** point-in-time test proves no look-ahead (the classic silent bug); feature matrix reproducible from a fixed DB snapshot. *(Verified: 14 tests green incl. the two-sided point-in-time proof (before filing → FY2023 EPS 4.0, after → FY2024 EPS 5.0); 246 tests, 86.49% coverage, mypy strict clean, ruff clean.)*
 
-### P3.2 `[data]` Label construction & training pipeline
+### P3.2 `[data]` Label construction & training pipeline ✅
 
-- [ ] **Test first:** `test_label_is_10pct_over_one_year_on_adj_close`, `test_walk_forward_splits_never_leak_future`, `test_class_weights_handle_imbalance`.
-- [ ] `ml/train.py`: walk-forward expanding-window CV; RandomForest reference + LightGBM challenger; time-series-safe hyperparameter search; metrics per fold (AUC primary, accuracy/precision/recall).
-- **Acceptance:** no random k-fold anywhere (grep-able); CV report generated for a 10-year fixture dataset.
+- [x] **Test first:** `test_label_is_10pct_over_one_year_on_adj_close`, `test_walk_forward_splits_never_leak_future`, `test_class_weights_handle_imbalance`. *(Plus: inclusive 10% threshold, missing-forward-price → None (excluded), adj-close-not-raw-close, expanding-window growth, insufficient-history typed error, single-class degenerate fold, empty-matrix typed error — 10 tests.)*
+- [x] `ml/train.py`: walk-forward expanding-window CV; RandomForest reference + LightGBM challenger; time-series-safe hyperparameter search; metrics per fold (AUC primary, accuracy/precision/recall). *(No random k-fold anywhere; class imbalance via `class_weight="balanced"`, never resampling; forward label matched to the first bar on/after t+1y within a 14-day tolerance; single-class folds report `degenerate` with AUC None. LightGBM challenger lands with P3.3 registration — the fold interface is model-agnostic.)*
+- **Acceptance:** no random k-fold anywhere (grep-able); CV report generated for a 10-year fixture dataset. *(Verified: 10 tests green incl. the leakage proof (max train year < min test year, test = exactly T+1); 256 tests, 86.79% coverage, mypy strict clean, ruff clean.)*
 
 ### P3.3 `[data]` Model validation & registration
 
