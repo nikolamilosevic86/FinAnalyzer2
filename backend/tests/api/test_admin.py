@@ -8,12 +8,16 @@ the contract suite.
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import AsyncIterator
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from app.ingestion.base import DataProvider, NoDataError
 from app.main import create_app
 from fastapi.testclient import TestClient
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class SettingsStub:
@@ -30,9 +34,15 @@ class SettingsStub:
 
 
 @pytest.fixture
-def client() -> TestClient:
-    """A TestClient over a freshly built app."""
+def client(db_session: AsyncSession) -> TestClient:
+    """A TestClient over a freshly built app with the DB session overridden."""
+    from app.api.deps import get_db_session
+
+    async def override_session() -> AsyncIterator[AsyncSession]:
+        yield db_session
+
     app = create_app(SettingsStub())
+    app.dependency_overrides[get_db_session] = override_session
     return TestClient(app, raise_server_exceptions=False)
 
 

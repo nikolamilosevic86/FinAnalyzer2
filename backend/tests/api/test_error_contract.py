@@ -7,12 +7,16 @@ the structured logs.
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import AsyncIterator
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from app.ingestion.base import ProviderError
 from app.main import create_app
 from fastapi.testclient import TestClient
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class SettingsStub:
@@ -27,9 +31,20 @@ class SettingsStub:
 
 
 @pytest.fixture
-def client() -> TestClient:
-    """TestClient over a fresh app with a probe route raising each error."""
+def client(db_session: AsyncSession) -> TestClient:
+    """TestClient over a fresh app with a probe route raising each error.
+
+    The ``get_db_session`` dependency is overridden (as in the shared
+    tests/api/conftest.py fixture) so DB-backed routers like /ranking do
+    not attempt real settings/engine construction inside these tests.
+    """
+    from app.api.deps import get_db_session
+
+    async def override_session() -> AsyncIterator[AsyncSession]:
+        yield db_session
+
     app = create_app(SettingsStub())
+    app.dependency_overrides[get_db_session] = override_session
 
     @app.get("/_probe/provider-error")
     async def probe_provider() -> dict[str, str]:

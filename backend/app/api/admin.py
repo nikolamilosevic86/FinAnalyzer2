@@ -19,11 +19,12 @@ from __future__ import annotations
 import os
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import get_db_session
 from app.core.logging import get_logger
-from app.db.session import get_session_factory
 from app.ingestion.chain import ProviderChain
 from app.ingestion.contract import ContractResult, ContractSuite
 from app.ingestion.edgar import EdgarProvider
@@ -32,6 +33,9 @@ from app.ingestion.yfinance import YFinanceProvider
 from app.sync.freshness import freshness_map
 
 logger = get_logger(__name__)
+
+# Module-level singleton for Depends defaults (ruff B008).
+_DB_SESSION = Depends(get_db_session)
 
 # Bounded refresh scopes (§7.2); validated by FastAPI, never free text.
 RefreshScope = Literal["prices", "fundamentals", "news", "analysts", "statements"]
@@ -150,11 +154,9 @@ async def trigger_refresh(scope: RefreshScope) -> RefreshResponse:
 
 
 @router.get("/health", response_model=HealthResponse)
-async def admin_health(request: Request) -> HealthResponse:
+async def admin_health(session: AsyncSession = _DB_SESSION) -> HealthResponse:
     """Provider health + per-domain freshness (design §7.2)."""
-    session_factory = get_session_factory()
-    async with session_factory() as session:
-        freshness = await freshness_map(session)
+    freshness = await freshness_map(session)
     entries = [
         FreshnessEntry(
             domain=entry.domain,
