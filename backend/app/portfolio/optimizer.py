@@ -125,7 +125,16 @@ def _solve(
         )
 
     bounds = [(0.0, params.max_weight if allowed[i] else 0.0) for i in range(n)]
+    # Equal-weight start, tilted 1% toward the highest-μ name: an exactly
+    # symmetric x0 can make SLSQP's first line-search step collapse on some
+    # BLAS builds (observed on ubuntu x86_64), returning x0 unchanged.
     x0 = np.where(allowed, 1.0 / max(int(allowed.sum()), 1), 0.0)
+    if n >= 2:
+        top = max((i for i in range(n) if allowed[i]), key=lambda i: mu[i])
+        bottom = min((i for i in range(n) if allowed[i]), key=lambda i: mu[i])
+        if top != bottom:
+            x0[top] += x0[top] * 0.01
+            x0[bottom] -= x0[bottom] * 0.01
 
     outcome = minimize(
         objective,
@@ -308,7 +317,14 @@ def _frontier(
             }
         )
     bounds = [(0.0, params.max_weight if active[i] else 0.0) for i in range(n)]
+    # Symmetry-breaking tilt (same rationale as _solve).
     x0 = np.where(active, 1.0 / max(int(active.sum()), 1), 0.0)
+    if n >= 2:
+        top = max((i for i in range(n) if active[i]), key=lambda i: mu[i])
+        bottom = min((i for i in range(n) if active[i]), key=lambda i: mu[i])
+        if top != bottom:
+            x0[top] += x0[top] * 0.01
+            x0[bottom] -= x0[bottom] * 0.01
     outcome = minimize(
         neg_sharpe,
         x0,
