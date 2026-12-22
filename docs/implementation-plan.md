@@ -324,9 +324,9 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ### P5.1 `[code]` Company profile + fundamentals APIs 🔒
 
-- [ ] **Test first:** `test_company_endpoint_validates_ticker_against_universe`, `test_fundamentals_include_sector_median_comparison`, `test_na_with_reason_for_missing_metrics`.
-- [ ] `GET /company/{ticker}` (profile, fundamentals, price meta).
-- **Acceptance:** invalid ticker → 404 with generic message (no internals leaked); sector-median deltas correct on fixture.
+- [x] **Test first:** `test_company_endpoint_validates_ticker_against_universe`, `test_fundamentals_include_sector_median_comparison`, `test_na_with_reason_for_missing_metrics`.
+- [x] `GET /company/{ticker}` (profile, fundamentals, price meta). *(`app/api/company.py`: profile + latest close/52-week band + fundamentals grid with sector-median delta/delta_pct per metric; medians computed from same-sector active peers on the same snapshot day; unknown/inactive ticker → 404 "Company not found"; missing metrics N/A with reason — never 0.)*
+- **Acceptance:** invalid ticker → 404 with generic message (no internals leaked); sector-median deltas correct on fixture. *(Verified: 7 API tests green — ticker validation, inactive exclusion, profile/price meta, exact median deltas, N/A-with-reason for missing metrics, no-data company, no-sector company. 391 tests, mypy strict clean, ruff clean.)*
 
 ### P5.2 `[code]` Prices, analysts, intrinsic-value, executives, peers APIs
 
