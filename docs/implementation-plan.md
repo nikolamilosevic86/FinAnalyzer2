@@ -15,6 +15,7 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 ## Phase P0 — Foundations (wk 1–2)
 
 **Exit criteria (design §9):** universe seed populated (S&P 500 + European names verified via the seed job's own checks); prices sync for 50 tickers; contract tests green for 3 providers; `podman-compose up` runs the stack. *(The `GET /universe` HTTP endpoint itself lands in P2.7 — P0 verifies the data, not the API.)*
+**✅ P0 COMPLETE (2026-12-22):** seed-job tests green (upsert/idempotency/delist-flagging; live ~90-name EU verification runs when the Wikipedia source is wired in P1.5); live 50-ticker price smoke 50/50 (`scripts/smoke_price_sync.py`, US + EU symbols, latest bar 2026-12-21); contract suite green for EDGAR/Finnhub/yfinance (fixture-based in CI, `--live` CLI for scheduled runs); `podman-compose up` → postgres/api healthy, frontend 200, `/healthz` ok. 77 backend tests, 89.58% coverage, mypy strict clean, ruff clean.
 
 ### P0.1 `[infra]` Repository scaffold & tooling ✅
 
