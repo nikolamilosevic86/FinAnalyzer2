@@ -296,11 +296,11 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [x] Continuous worker consuming the news queue; writes `news_sentiment` rows. *(`app/nlp/worker.py`: queue = `news_item` rows without a `news_sentiment` row (left-anti-join, oldest-first so backfills progress chronologically); the P1.3 dedup stores one row per story cluster so each story is scored exactly once; idempotent; batched loop (default 64/call) drains the whole queue per pass; model failure → items stay unscored, no partial rows, error logged + reported, next run picks them up; rows carry doc_score/doc_label/aspects_json/model_name/model_version/scored_at.)*
 - **Acceptance:** end-to-end: ingest 100 fixture items → ≥ 90% have doc score + ≥ 1 aspect (design §2.3 metric); backfilled news (P1.3) flows through the same worker, not just newly arrived items. *(Verified: 9 tests green incl. the failure-isolation and recovery paths; every scored row carries ≥ 1 aspect from the aspect service (the stub mirrors the real service's contract); the ≥ 90% live metric is measured once the real models run over the backfilled queue — the worker path is identical for backfilled and new items by construction. 355 tests, 88.14% coverage, mypy strict clean, ruff clean.)*
 
-### P4.4 `[code]` Company sentiment aggregation (design §6.4)
+### P4.4 `[code]` Company sentiment aggregation (design §6.4) ✅
 
-- [ ] **Test first:** `test_recency_weighted_mean_half_life_14d`, `test_momentum_7d_minus_30d`, `test_litigation_negative_weighted_higher`, `test_volume_anomaly_zscore`, `test_no_news_neutral_50_with_low_coverage_flag`.
-- [ ] `nlp/aggregate.py`: pillar-4 inputs from scored news.
-- **Acceptance:** aggregation golden tests green; low-coverage flag verified.
+- [x] **Test first:** `test_recency_weighted_mean_half_life_14d`, `test_momentum_7d_minus_30d`, `test_litigation_negative_weighted_higher`, `test_volume_anomaly_zscore`, `test_no_news_neutral_50_with_low_coverage_flag`. *(Plus: half-life constant documented, old-news decay, equal-timestamp averaging, momentum needs both windows (7d band AND 8–30d prior band — None otherwise), litigation-positive not flagged, aspect profile recency-weighted means, aspect-balance component, stable volume no anomaly, 2σ threshold documented, low-coverage flag on few items, pillar blend hand-computed, result shape — 18 tests.)*
+- [x] `nlp/aggregate.py`: pillar-4 inputs from scored news. *(Recency weight = 0.5^(age/14d); momentum = 7-day mean − prior-band (8–30d) mean — both bands must have items else None; per-aspect recency-weighted mean polarity; litigation/regulatory negatives raise the risk flag; volume z-score vs the 30-day daily baseline with a 2σ threshold and a spike penalty; pillar = 50% recency + 25% momentum + 15% aspect balance + 10% volume penalty, clamped 0–100; no news → neutral 50 + low-coverage flag.)*
+- **Acceptance:** aggregation golden tests green; low-coverage flag verified. *(Verified: 18 tests green incl. the hand-computed half-life and blend values; 373 tests, 88.47% coverage, mypy strict clean, ruff clean.)*
 
 ### P4.5 `[code]` Sentiment APIs
 
