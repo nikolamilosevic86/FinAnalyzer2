@@ -14,6 +14,23 @@ How to run, configure, and operate FinAnalyzer 2.
 
 ## 2. Quick start
 
+**One command:**
+
+```bash
+cp .env.example .env    # optional — add your API keys
+./start.sh
+```
+
+`start.sh` starts the whole stack (postgres, api, worker, frontend), waits for each service to become healthy, applies Alembic migrations against the exposed Postgres, and verifies the API and frontend respond. Flags:
+
+| Command | Effect |
+|---|---|
+| `./start.sh` | Start the stack (no-op for already-running services) |
+| `./start.sh --rebuild` | Rebuild images first — use after code changes (podman-compose does **not** recreate running containers on rebuild) |
+| `./start.sh --down` | Stop the stack |
+
+Manual equivalent, if you prefer running the steps yourself:
+
 ```bash
 # 1. Configure
 cp .env.example .env
@@ -126,7 +143,7 @@ CI runs all of this on every push: backend (ruff, mypy strict, pytest with ≥ 7
 | Graham intrinsic value N/A | `FRED_API_KEY` missing | Add the key, restart the api + worker containers |
 | No news for European tickers | Expected without Finnhub (EU routes via yfinance) | Verify worker logs; news sync for EU runs 4-hourly |
 | Provider outage banner | Circuit breaker open after repeated failures | Check `GET /admin/providers`; the chain falls back automatically; `[Retry]` re-fetches |
-| Containers running old code after rebuild | `podman-compose up` doesn't recreate | `podman-compose down && podman-compose -f deploy/podman-compose.yaml up -d` |
+| Containers running old code after rebuild | `podman-compose up` doesn't recreate | `./start.sh --rebuild` (or `podman-compose down && podman-compose -f deploy/podman-compose.yaml up -d`) |
 
 ## 10. Related documents
 

@@ -31,13 +31,9 @@ FinAnalyzer 2 is a web application that helps a long-term investor (1-year horiz
 ## Quick start
 
 ```bash
-# 1. Configure
-cp .env.example .env          # add FINNHUB_API_KEY / FRED_API_KEY if you have them
+cp .env.example .env    # optional — add FINNHUB_API_KEY / FRED_API_KEY if you have them
+./start.sh              # starts the full stack, waits for health, applies migrations
 
-# 2. Run the stack (Podman)
-podman-compose -f deploy/podman-compose.yaml up -d
-
-# 3. Open
 #    Frontend: http://localhost:8080
 #    API docs: http://localhost:8001/docs
 ```

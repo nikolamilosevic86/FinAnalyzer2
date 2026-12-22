@@ -88,6 +88,16 @@ deploy/               podman-compose stack (postgres 5433, api 8001, frontend 80
 
 **Prerequisites:** Python 3.12, Node.js 20+, [Podman](https://podman.io) (`brew install podman && podman machine init && podman machine start`).
 
+**One command:**
+
+```bash
+cp .env.example .env    # optional — add FINNHUB_API_KEY / FRED_API_KEY
+./start.sh              # starts postgres + api + worker + frontend, waits for health,
+                        # applies migrations, verifies the API
+```
+
+Then open http://localhost:8080 (frontend) or http://localhost:8001/docs (API). `./start.sh --rebuild` rebuilds images after code changes; `./start.sh --down` stops the stack.
+
 ### The quick way (Podman, recommended)
 
 ```bash
