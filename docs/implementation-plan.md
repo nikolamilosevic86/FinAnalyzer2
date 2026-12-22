@@ -336,9 +336,9 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ### P5.3 `[code]` Score breakdown + analysis APIs
 
-- [ ] **Test first:** `test_breakdown_lists_all_six_pillars_with_inputs`, `test_breakdown_includes_shap_and_model_versions`, `test_analysis_short_term_catalysts_from_calendar`, `test_analysis_long_term_model_votes`.
-- [ ] `GET /company/{ticker}/score-breakdown`, `GET /company/{ticker}/analysis` (structured part; narrative lands in P6).
-- **Acceptance:** breakdown exposes every raw input per pillar (design §4.3.3); analysis tabs have structured payloads.
+- [x] **Test first:** `test_breakdown_lists_all_six_pillars_with_inputs`, `test_breakdown_includes_shap_and_model_versions`, `test_analysis_short_term_catalysts_from_calendar`, `test_analysis_long_term_model_votes`.
+- [x] `GET /company/{ticker}/score-breakdown`, `GET /company/{ticker}/analysis` (structured part; narrative lands in P6). *(`app/api/company_analysis.py`: breakdown lists all six pillars in canonical order with normalized score, weight, and raw inputs per pillar — ML per-model versions/probabilities/SHAP top-5, value metrics, F-Score criteria from the two most recent statement periods, Graham V/MoS/inputs, sentiment aggregation, analyst snapshot; analysis returns upcoming earnings + sentiment snapshot (short-term) and model votes + composite + pillar scores (long-term). Missing data N/A with reason.)*
+- **Acceptance:** breakdown exposes every raw input per pillar (design §4.3.3); analysis tabs have structured payloads. *(Verified: 6 API tests green. 408 tests, mypy strict clean, ruff clean.)*
 
 ### P5.4 `[code]` Frontend: company page sections 1–6
 

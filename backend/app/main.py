@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import (
     admin_router,
+    company_analysis_router,
     company_detail_router,
     company_router,
     ranking_router,
@@ -88,6 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(sentiment_router)
     app.include_router(company_router)
     app.include_router(company_detail_router)
+    app.include_router(company_analysis_router)
 
     return app
 
