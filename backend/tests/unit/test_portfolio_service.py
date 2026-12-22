@@ -102,3 +102,48 @@ async def test_price_matrix_supports_more_assets_than_observations(
     assert matrix.shape == (30, 24)
     # The caller's exact indexing pattern must not raise.
     _ = matrix[list(range(30))]
+
+
+async def _seed_holiday_calendars(db_session: AsyncSession) -> None:
+    """Two tickers with different trading calendars (US vs EU holidays)."""
+    base = date.today()
+    # US-only holiday on day -10; EU-only holiday on day -5.
+    us_holiday = base - timedelta(days=10)
+    eu_holiday = base - timedelta(days=5)
+    for ticker in ("US", "EU"):
+        db_session.add(Company(ticker=ticker, name=ticker, currency="USD"))
+        for offset in range(30):
+            day = base - timedelta(days=offset)
+            if day in (us_holiday, eu_holiday):
+                continue  # each exchange closes on its own holiday
+            close = Decimal(str(100 + offset * 0.1))
+            db_session.add(
+                PriceDaily(
+                    ticker=ticker,
+                    date=day,
+                    open=close,
+                    high=close,
+                    low=close,
+                    close=close,
+                    adj_close=close,
+                    volume=1_000_000,
+                )
+            )
+    await db_session.commit()
+
+
+async def test_price_matrix_aligns_on_holiday_intersection(
+    db_session: AsyncSession,
+) -> None:
+    """Tickers with different holiday calendars still align.
+
+    Regression: alignment ran over the UNION of trading days, so one
+    exchange's holiday made every other ticker "missing" a day and the
+    whole pool was dropped (empty covariance → 422 on optimize).
+    """
+    await _seed_holiday_calendars(db_session)
+    matrix, kept = await _price_matrix(db_session, ["US", "EU"])
+    assert kept == ["US", "EU"]
+    # 30 days minus the two distinct holidays = 28 common days, minus one
+    # more for the returns differencing = 27 observations.
+    assert matrix.shape == (2, 27)

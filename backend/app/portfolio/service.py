@@ -182,7 +182,13 @@ async def _price_matrix(session: AsyncSession, tickers: list[str]) -> tuple[np.n
     if not usable:
         return np.empty((0, 0)), []
 
-    all_days = sorted(set().union(*(by_ticker[t].keys() for t in usable)))
+    # Align on the INTERSECTION of trading days, not the union: exchanges
+    # have different holiday calendars (ASML trades on US holidays), so a
+    # union makes every ticker "missing" some day and drops the whole pool.
+    common_days: set[date] = set(by_ticker[usable[0]].keys())
+    for ticker in usable[1:]:
+        common_days &= by_ticker[ticker].keys()
+    all_days = sorted(common_days)
     matrix: list[list[float]] = []
     kept: list[str] = []
     for ticker in usable:
