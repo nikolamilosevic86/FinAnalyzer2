@@ -19,13 +19,15 @@ from app.db.session import get_session_factory
 logger = get_logger(__name__)
 
 
-# Cron field order differs between our registry (5-field) and APScheduler
-# (6-field with seconds first) — convert by prefixing seconds.
+# APScheduler's CronTrigger.from_crontab takes the standard 5-field cron
+# expression — our registry already uses that form, so this is a no-op
+# kept as a single seam in case the schedule format ever changes.
 def _to_apscheduler_cron(cron: str) -> str:
-    """Convert a 5-field cron expression to APScheduler's 6-field form."""
+    """Return the cron expression in APScheduler's expected 5-field form."""
     fields = cron.split()
-    if len(fields) == 5:
-        return "0 " + cron
+    if len(fields) != 5:
+        message = f"cron expression must have 5 fields, got {len(fields)}: {cron!r}"
+        raise ValueError(message)
     return cron
 
 

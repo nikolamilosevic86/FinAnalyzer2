@@ -214,18 +214,23 @@ async def bond_yield_sync_job(session: AsyncSession) -> dict[str, Any]:
 async def canary_probe_job(session: AsyncSession) -> dict[str, Any]:
     """Every-15-min canary: one lightweight request per provider/domain.
 
-    Repeated failures open the provider's circuit breaker (§5.3 job 9)
-    before bulk jobs run against a dead source.
+    Each provider is probed on a domain it actually covers (Finnhub on
+    news, yfinance on prices) — probing a provider on an uncovered domain
+    would record a permanent false failure. Repeated failures open the
+    provider's circuit breaker (§5.3 job 9) before bulk jobs run against
+    a dead source.
     """
     from app.ingestion.base import DataProvider
 
-    probe_providers: list[DataProvider] = [YFinanceProvider()]
+    # (provider, claimed domain) pairs — one lightweight call each.
+    probes: list[tuple[DataProvider, str]] = [(YFinanceProvider(), "prices")]
     finnhub = _finnhub()
     if finnhub is not None:
-        probe_providers.append(finnhub)
+        probes.append((finnhub, "news"))
+
     suite = ContractSuite(
-        probe_providers,
-        domains={provider.name: ("prices",) for provider in probe_providers},
+        [provider for provider, _ in probes],
+        domains={provider.name: (domain,) for provider, domain in probes},
     )
     results = await suite.run()
     failed = suite.failed_providers(results)

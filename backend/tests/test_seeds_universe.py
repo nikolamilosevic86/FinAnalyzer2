@@ -129,6 +129,29 @@ async def test_delisted_tickers_marked_inactive(db_session: AsyncSession) -> Non
     assert dead.active is False  # flagged, row survives
 
 
+async def test_ticker_in_both_indexes_not_duplicated(db_session: AsyncSession) -> None:
+    """A ticker in both index lists is updated, not re-inserted.
+
+    17 DAX members are also Euro Stoxx 50 members — the second occurrence
+    must merge flags into the same row (regression: PK violation).
+    """
+
+    class DualIndexSource:
+        @staticmethod
+        async def get_constituents() -> list[dict[str, Any]]:
+            return [
+                {"ticker": "SAP.DE", "name": "SAP SE", "index": "eurostoxx50", "currency": "EUR"},
+                {"ticker": "SAP.DE", "name": "SAP SE", "index": "dax", "currency": "EUR"},
+            ]
+
+    await seed_universe(db_session, edgar=StubEdgar(), european=DualIndexSource())
+    sap = await db_session.get(Company, "SAP.DE")
+
+    assert sap is not None
+    assert sap.is_eurostoxx50 is True
+    assert sap.is_dax is True  # both flags on the single row
+
+
 async def test_seed_updates_changed_fields(db_session: AsyncSession) -> None:
     """A renamed company gets its name updated on re-seed."""
     await seed_universe(db_session, edgar=StubEdgar(), european=StubEuropean())

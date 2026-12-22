@@ -20,13 +20,46 @@ Semantics:
 
 from __future__ import annotations
 
+import re
 from typing import Any, Protocol
 
+import httpx
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Company
 from app.ingestion.edgar import EdgarProvider
+
+# Wikipedia pages holding the constituent tables (design §5.1.5).
+_WIKIPEDIA_SOURCES: tuple[tuple[str, str], ...] = (
+    # (page, index label)
+    ("Euro_Stoxx_50", "eurostoxx50"),
+    ("DAX", "dax"),
+)
+
+# Yahoo-style suffix per listing country: European tickers on Wikipedia are
+# bare names; yfinance needs the exchange suffix (§5.1.5 EU paths).
+_COUNTRY_SUFFIX = {
+    "France": "PA",
+    "Germany": "DE",
+    "Netherlands": "AS",
+    "Spain": "MC",
+    "Italy": "MI",
+    "Belgium": "BR",
+    "Finland": "HE",
+    "Sweden": "ST",
+    "Ireland": "IR",
+    "Luxembourg": "LX",
+    "Austria": "VI",
+    "Denmark": "CO",
+    "Norway": "OL",
+    "Switzerland": "SW",
+    "Portugal": "LS",
+    "Greece": "AT",
+}
+
+_WIKI_BASE = "https://en.wikipedia.org/api/rest_v1/page/html"
+_USER_AGENT = "FinAnalyzer2 research tool admin@finanalyzer2.dev"
 
 
 # Protocol for the European constituent source (Wikipedia lists in
@@ -42,15 +75,117 @@ class EuropeanSource(Protocol):
 class WikipediaEuropeanSource:
     """Euro Stoxx 50 + DAX constituent lists from Wikipedia index pages.
 
-    The live fetch lands with the P1.5 scheduler wiring; until then the
-    seed job is exercised with injected sources in tests and the CLI.
+    Parses the constituents tables on the two index pages via the
+    Wikimedia REST HTML API (free, no auth; declared User-Agent). Rows
+    carry the Yahoo-suffixed ticker, company name, index label, and EUR
+    reporting currency (all Euro Stoxx 50 / DAX names report in EUR).
     """
 
     name = "wikipedia"
 
+    def __init__(self, client: httpx.AsyncClient | None = None) -> None:
+        """Create the source.
+
+        Args:
+            client: Optional HTTP client (tests inject a mock transport).
+                The Wikimedia REST API answers with 307 redirects on some
+                page titles, so redirects are followed by default.
+        """
+        self._client = client or httpx.AsyncClient(timeout=30.0, follow_redirects=True)
+        self._client.headers["User-Agent"] = _USER_AGENT
+
     async def get_constituents(self) -> list[dict[str, Any]]:
-        """Fetch and parse both index constituent tables."""
-        raise NotImplementedError("Wikipedia constituent fetch lands with P1.5 scheduler wiring")
+        """Fetch and parse both index constituent tables.
+
+        Returns:
+            One row per constituent: ticker (Yahoo-suffixed), name, index
+            label, and currency (EUR).
+
+        Raises:
+            ProviderError: A page is unreachable or nothing parses.
+        """
+        from app.ingestion.base import ProviderError
+
+        rows: list[dict[str, Any]] = []
+        for page, index_label in _WIKIPEDIA_SOURCES:
+            try:
+                response = await self._client.get(f"{_WIKI_BASE}/{page}")
+            except httpx.HTTPError as exc:
+                raise ProviderError(f"wikipedia: fetch failed for {page}: {exc}") from exc
+            if response.status_code != 200:
+                raise ProviderError(f"wikipedia: HTTP {response.status_code} for {page}")
+            rows.extend(_parse_constituents(response.text, index_label=index_label))
+        if not rows:
+            raise ProviderError("wikipedia: no constituents parsed from either page")
+        return rows
+
+
+def _parse_constituents(html: str, *, index_label: str) -> list[dict[str, Any]]:
+    """Parse constituent rows (ticker, name, country) from a wiki page.
+
+    The pages embed a ``wikitable`` whose rows contain the company name
+    and ticker symbol; the parser is deliberately tolerant of column-order
+    changes: it matches keywords against the raw ``<th>`` cell texts (not
+    flattened tokens — multi-word headers like "main listing name" would
+    otherwise mis-map columns).
+    """
+    tables = re.findall(r"<table[^>]*wikitable(.*?)</table>", html, flags=re.DOTALL | re.IGNORECASE)
+    constituents: list[dict[str, Any]] = []
+    for table in tables:
+        header_match = re.search(r"<tr[^>]*>(.*?)</tr>", table, flags=re.DOTALL)
+        if header_match is None:
+            continue
+        header_cells = re.findall(r"<th[^>]*>(.*?)</th>", header_match.group(1), flags=re.DOTALL)
+        headers = [re.sub(r"<[^>]+>", " ", cell).lower().strip() for cell in header_cells]
+        ticker_col = _find_column(headers, ("ticker", "symbol"))
+        name_col = _find_column(headers, ("company", "name"))
+        country_col = _find_column(headers, ("country", "headquarters", "registered office"))
+        if ticker_col is None or name_col is None:
+            continue
+        body_rows = re.findall(r"<tr[^>]*>(.*?)</tr>", table, flags=re.DOTALL)[1:]
+        for body_row in body_rows:
+            cells = [
+                re.sub(r"<[^>]+>", "", cell).strip()
+                for cell in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", body_row, flags=re.DOTALL)
+            ]
+            if len(cells) <= max(ticker_col, name_col):
+                continue
+            # Wiki tickers are already Yahoo-suffixed ("ADS.DE") or bare
+            # exchange-prefixed ("FWB:ADS") — normalize to the symbol part.
+            raw_cell = cells[ticker_col]
+            raw_ticker = raw_cell.split(":")[-1].strip()
+            name = cells[name_col]
+            if not raw_ticker or not name:
+                continue
+            country = (
+                cells[country_col] if country_col is not None and country_col < len(cells) else ""
+            )
+            # Tickers may already carry a Yahoo suffix; only append one for
+            # bare tickers based on the row's country.
+            ticker = (
+                raw_ticker
+                if "." in raw_ticker
+                else f"{raw_ticker}.{suffix}"
+                if (suffix := _COUNTRY_SUFFIX.get(country, ""))
+                else raw_ticker
+            )
+            constituents.append(
+                {
+                    "ticker": ticker,
+                    "name": name,
+                    "index": index_label,
+                    "currency": "EUR",
+                }
+            )
+    return constituents
+
+
+def _find_column(headers: list[str], keywords: tuple[str, ...]) -> int | None:
+    """Find the first header cell whose text contains a keyword."""
+    for index, header in enumerate(headers):
+        if any(keyword in header for keyword in keywords):
+            return index
+    return None
 
 
 async def seed_universe(
@@ -110,6 +245,14 @@ async def seed_universe(
         # A US-listed European name (e.g. ADR) keeps its EDGAR identity.
         if ticker in existing and existing[ticker].cik:
             fields["cik"] = existing[ticker].cik
+        # Index flags are OR-merged: a ticker in both lists (17 DAX members
+        # are also Euro Stoxx 50 members) keeps both flags.
+        prior = existing.get(ticker)
+        if prior is not None:
+            if prior.is_eurostoxx50:
+                fields["is_eurostoxx50"] = True
+            if prior.is_dax:
+                fields["is_dax"] = True
         _upsert(session, existing, ticker=ticker, fields=fields)
 
     # Delisted tickers: flag inactive, never delete (history must survive).
@@ -138,10 +281,16 @@ def _upsert(
     owns identity fields (name, cik, currency, index flags) but enrichment
     fields (sector, exchange, industry) come from other sources (yfinance
     profiles) and must survive re-seeding.
+
+    Newly inserted rows are registered in ``existing`` so a ticker that
+    appears in both European index lists (17 DAX members are also Euro
+    Stoxx 50 members) is updated on the second occurrence, not re-inserted.
     """
     row = existing.get(ticker)
     if row is None:
-        session.add(Company(ticker=ticker, **fields))
+        row = Company(ticker=ticker, **fields)
+        session.add(row)
+        existing[ticker] = row
         return
     for key, value in fields.items():
         if value is None and getattr(row, key) is not None:

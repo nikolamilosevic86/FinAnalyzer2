@@ -16,9 +16,12 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import get_logger
 from app.db.models import Company, PriceDaily
 from app.indicators import PricePoint, annualized_volatility, momentum, sma
 from app.ingestion.base import NoDataError, ProviderError
+
+logger = get_logger(__name__)
 
 
 # A provider able to serve daily prices (structural subset of DataProvider).
@@ -75,7 +78,12 @@ async def sync_prices(
         except ProviderError as exc:
             result.failed[ticker] = f"provider error: {exc}"
             continue
-        result.rows_upserted += await _upsert_rows(session, ticker, rows)
+        written = await _upsert_rows(session, ticker, rows)
+        if written == 0:
+            # Every bar was NaN/malformed — nothing usable came back.
+            result.failed[ticker] = "no usable price rows (all NaN or malformed)"
+            continue
+        result.rows_upserted += written
         result.indicators[ticker] = _compute_indicators(rows)
         result.succeeded.append(ticker)
     await session.commit()
@@ -86,23 +94,41 @@ async def _upsert_rows(session: AsyncSession, ticker: str, rows: list[dict[str, 
     """Upsert one ticker's bars; returns the number of rows written.
 
     Uses a dialect-aware insert: PostgreSQL ``ON CONFLICT DO UPDATE`` in
-    production, per-row existence checks on other dialects (SQLite tests).
+    production (backed by the ``uq_price_daily_ticker_date`` unique
+    constraint), per-row existence checks on other dialects (SQLite
+    tests). Malformed rows are skipped, not fatal — one bad bar must not
+    lose the ticker's whole history.
     """
     if not rows:
         return 0
-    values = [
-        {
-            "ticker": ticker,
-            "date": date.fromisoformat(str(row["date"])),
-            "open": row["open"],
-            "high": row["high"],
-            "low": row["low"],
-            "close": row["close"],
-            "adj_close": row["adj_close"],
-            "volume": row["volume"],
-        }
-        for row in rows
-    ]
+    values: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            close = _finite(row["close"])
+            if close is None:
+                # NaN/None close — incomplete bar (e.g. Yahoo's current
+                # trading day on non-US listings); never store it.
+                logger.warning(
+                    "price_row_skipped", ticker=ticker, reason="nan close", row=str(row)[:120]
+                )
+                continue
+            values.append(
+                {
+                    "ticker": ticker,
+                    "date": date.fromisoformat(str(row["date"])),
+                    "open": _finite(row["open"]),
+                    "high": _finite(row["high"]),
+                    "low": _finite(row["low"]),
+                    "close": close,
+                    "adj_close": _finite(row["adj_close"]),
+                    "volume": int(row["volume"]),
+                }
+            )
+        except (KeyError, ValueError, ArithmeticError) as exc:
+            logger.warning("price_row_skipped", ticker=ticker, row=str(row)[:120], error=str(exc))
+            continue
+    if not values:
+        return 0
     if session.bind is not None and session.bind.dialect.name == "postgresql":
         stmt = pg_insert(PriceDaily).values(values)
         stmt = stmt.on_conflict_do_update(
@@ -128,10 +154,12 @@ async def _upsert_rows(session: AsyncSession, ticker: str, rows: list[dict[str, 
     for value in values:
         if value["date"] in existing:
             row_id = await _existing_id(session, ticker, value["date"])
-            row = await session.get(PriceDaily, row_id) if row_id is not None else None
-            if row is not None:
+            existing_row: PriceDaily | None = (
+                await session.get(PriceDaily, row_id) if row_id is not None else None
+            )
+            if existing_row is not None:
                 for key in ("open", "high", "low", "close", "adj_close", "volume"):
-                    setattr(row, key, value[key])
+                    setattr(existing_row, key, value[key])
                 written += 1
             continue
         session.add(PriceDaily(**value))
@@ -147,21 +175,46 @@ async def _existing_id(session: AsyncSession, ticker: str, day: date) -> int | N
     return result.scalar_one_or_none()
 
 
+def _finite(value: Any) -> Decimal | None:
+    """Convert a cell to Decimal, mapping NaN/None to ``None``.
+
+    Defense in depth: the yfinance provider already drops NaN bars, but a
+    NaN that slips through from any provider must not poison ``max()`` /
+    ``min()`` / the indicators (a NaN comparison raises InvalidOperation).
+    """
+    try:
+        number = Decimal(str(value))
+    except Exception:  # noqa: BLE001 — any unparseable cell is not a price
+        return None
+    if number.is_nan():
+        return None
+    return number
+
+
 def _compute_indicators(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Compute derived indicators from a ticker's synced bars.
 
     Returns a dict with SMA50/SMA200 (price units or None), 52w high/low
     (intraday extremes over the window, price units), 6m/12m momentum and
     1y annualized volatility (decimal fractions or None when the window is
-    not covered).
+    not covered). NaN/None cells are excluded from every computation.
     """
-    series: list[PricePoint] = [
-        (date.fromisoformat(str(row["date"])), Decimal(str(row["close"]))) for row in rows
-    ]
+    series: list[PricePoint] = []
+    highs: list[Decimal] = []
+    lows: list[Decimal] = []
+    for row in rows:
+        close = _finite(row.get("close"))
+        if close is None:
+            continue
+        series.append((date.fromisoformat(str(row["date"])), close))
+        high = _finite(row.get("high"))
+        low = _finite(row.get("low"))
+        if high is not None:
+            highs.append(high)
+        if low is not None:
+            lows.append(low)
     series.sort(key=lambda point: point[0])
     closes = [close for _, close in series]
-    highs = [Decimal(str(row["high"])) for row in rows]
-    lows = [Decimal(str(row["low"])) for row in rows]
     return {
         "sma50": sma(closes, 50),
         "sma200": sma(closes, 200),

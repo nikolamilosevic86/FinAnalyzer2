@@ -15,8 +15,11 @@ from typing import Any, Protocol
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import get_logger
 from app.db.models import AnalystData, BondYield, Company, EarningsCalendar, Executive, FxRate
 from app.ingestion.base import NoDataError, ProviderError
+
+logger = get_logger(__name__)
 
 
 class DomainValidationError(ProviderError):
@@ -229,7 +232,12 @@ async def sync_calendar(
             result.failed[ticker] = f"provider error: {exc}"
             continue
 
-        earnings_date = date.fromisoformat(str(payload["earnings_date"]))
+        try:
+            earnings_date = date.fromisoformat(str(payload["earnings_date"]))
+        except ValueError as exc:
+            result.failed[ticker] = f"unparseable earnings_date: {payload['earnings_date']!r}"
+            logger.debug("calendar_date_parse_failed", ticker=ticker, error=str(exc))
+            continue
         existing = (
             await session.execute(
                 select(EarningsCalendar).where(

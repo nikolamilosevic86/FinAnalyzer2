@@ -56,7 +56,10 @@ class PriceDaily(Base):
     """Daily OHLCV bar for one ticker."""
 
     __tablename__ = "price_daily"
-    __table_args__ = (Index("ix_price_daily_ticker_date", "ticker", "date"),)
+    __table_args__ = (
+        Index("ix_price_daily_ticker_date", "ticker", "date"),
+        UniqueConstraint("ticker", "date", name="uq_price_daily_ticker_date"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     ticker: Mapped[str] = mapped_column(String(20), ForeignKey("company.ticker"))

@@ -143,9 +143,12 @@ class FinnhubProvider(DataProvider):
             to=f"{today.year + 1}-12-31",
         )
         events = payload.get("earningsCalendar", [])
-        if not events:
+        # Skip events without a parseable date — an undated event would
+        # fail downstream validation; the next dated event is the answer.
+        dated = [event for event in events if event.get("date")]
+        if not dated:
             raise NoDataError(f"finnhub: no earnings calendar for {ticker}")
-        event = events[0]
+        event = dated[0]
         return {
             "ticker": ticker.upper(),
             "earnings_date": event.get("date"),

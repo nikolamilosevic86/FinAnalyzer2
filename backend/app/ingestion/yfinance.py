@@ -20,6 +20,21 @@ from app.ingestion.ratelimit import RateLimiter
 _CALLS_PER_SECOND = 1.5
 
 
+def _to_decimal(value: Any) -> Decimal | None:
+    """Convert a frame cell to Decimal; NaN/None become ``None``.
+
+    Yahoo emits NaN for the current incomplete trading day on non-US
+    listings — those cells must not enter the store as ``Decimal('NaN')``
+    (which poisons ``max()``/``min()`` and every derived indicator).
+    """
+    if value is None:
+        return None
+    number = Decimal(str(value))
+    if number.is_nan():
+        return None
+    return number
+
+
 class YFinanceProvider(DataProvider):
     """Yahoo Finance source for prices, fundamentals, and EU-coverage domains."""
 
@@ -37,6 +52,10 @@ class YFinanceProvider(DataProvider):
     async def get_prices(self, ticker: str) -> list[dict[str, Any]]:
         """Return daily OHLCV bars for ``ticker``.
 
+        Rows with NaN prices (Yahoo emits them for the current incomplete
+        trading day on non-US listings) are dropped — a NaN bar is not data
+        and would poison the store and every derived indicator.
+
         Raises:
             NoDataError: The returned frame is empty (silent failure mode).
         """
@@ -46,20 +65,25 @@ class YFinanceProvider(DataProvider):
             raise NoDataError(f"yfinance: empty price frame for {ticker}")
         prices: list[dict[str, Any]] = []
         for index, row in frame.iterrows():
+            close = _to_decimal(row["Close"])
+            if close is None:
+                continue  # NaN/None bar — incomplete trading day
             prices.append(
                 {
                     "ticker": ticker.upper(),
                     "date": index.date().isoformat(),
-                    "open": Decimal(str(row["Open"])),
-                    "high": Decimal(str(row["High"])),
-                    "low": Decimal(str(row["Low"])),
-                    "close": Decimal(str(row["Close"])),
-                    "adj_close": Decimal(
-                        str(row["Adj Close"] if "Adj Close" in row else row["Close"])
+                    "open": _to_decimal(row["Open"]),
+                    "high": _to_decimal(row["High"]),
+                    "low": _to_decimal(row["Low"]),
+                    "close": close,
+                    "adj_close": _to_decimal(
+                        row["Adj Close"] if "Adj Close" in row else row["Close"]
                     ),
                     "volume": int(row["Volume"]),
                 }
             )
+        if not prices:
+            raise NoDataError(f"yfinance: all price rows NaN for {ticker}")
         return prices
 
     async def get_fundamentals(self, ticker: str) -> dict[str, Any]:

@@ -38,9 +38,9 @@ jobs:
           python -m venv .venv
           .venv/bin/pip install -e ".[dev]"
       - name: Lint (ruff)
-        run: .venv/bin/ruff check app tests
+        run: .venv/bin/ruff check app tests scripts
       - name: Format check (ruff)
-        run: .venv/bin/ruff format --check app tests
+        run: .venv/bin/ruff format --check app tests scripts
       - name: Typecheck (mypy)
         run: .venv/bin/mypy
       - name: Tests with coverage gate (>= 70%)

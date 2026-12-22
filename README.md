@@ -48,14 +48,16 @@ Data sources were verified for free-tier stability as of 2026-12-21 — see the 
 
 ```
 design/               Product design document (source of truth)
+docs/                 Implementation plan (trackable tasks)
 .github/              Copilot agent instructions (TDD, security, standards, docs)
-backend/              FastAPI application (planned — see design §7.2)
-frontend/             React application (planned — see design §7.3)
+backend/              FastAPI application + ingestion/scoring (see design §7.2)
+frontend/             React application (app shell lands in P2.12)
+deploy/               podman-compose stack (postgres 5433, api 8001, frontend 8080)
 ```
 
 ## Getting started
 
-> The application is in the design phase; implementation follows the milestones in [design/product-design.md](design/product-design.md) §9. The steps below describe the target developer workflow.
+> Implementation is in progress — P0 (foundations) and P1 (data plane) are complete; scoring and UI follow the plan in [docs/implementation-plan.md](docs/implementation-plan.md). The steps below describe the developer workflow.
 
 **Prerequisites:** Python 3.12, Node.js 20+, [Podman](https://podman.io) (`brew install podman && podman machine init && podman machine start`).
 
@@ -69,6 +71,11 @@ make lint        # ruff check
 make typecheck   # mypy --strict
 make test-cov    # pytest with >= 70% coverage gate
 make run         # uvicorn on http://127.0.0.1:8000 (docs at /docs)
+
+# One-time data backfills (live vendor calls — never in CI):
+.venv/bin/python scripts/backfill_prices.py            # full price history
+.venv/bin/python scripts/backfill_news.py              # ~1 year of news
+.venv/bin/python scripts/smoke_price_sync.py           # 50-ticker smoke
 ```
 
 ### Frontend
@@ -85,8 +92,10 @@ npm run dev      # vite dev server on http://localhost:5173
 ### Full stack (Podman)
 
 ```bash
-podman-compose up -d   # api, worker, postgres, frontend
+podman-compose -f deploy/podman-compose.yaml up -d   # api, worker, postgres, frontend
 ```
+
+Host ports avoid common conflicts: postgres **5433**, api **8001**, frontend **8080**. The `worker` service runs the APScheduler job registry (`python -m app.worker`) — nightly syncs, hourly US / 4-hourly EU news, and 15-minute canary probes.
 
 CI enforces lint, typecheck, tests, and the ≥ 70% coverage gate on both sides for every PR (see `.github/workflows/ci.yml`).
 

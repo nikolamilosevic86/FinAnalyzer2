@@ -16,7 +16,7 @@ skipped. US tickers run hourly, EU tickers on a 4-hourly cycle (§5.1.5).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
@@ -95,9 +95,15 @@ def title_hash(title: str) -> str:
 
 
 def _tokens(title: str) -> set[str]:
-    """Lowercased word tokens of a title (lexical similarity input)."""
-    return {ch.lower() for ch in title.split() if ch.isalnum()} | {
-        word.lower().strip(".,!?;:") for word in title.split() if word
+    """Lowercased word tokens of a title (lexical similarity input).
+
+    Punctuation is stripped per word; pure-symbol tokens are dropped so
+    headlines differing only in punctuation still compare equal.
+    """
+    return {
+        word.lower().strip(".,!?;:\"'()[]")
+        for word in title.split()
+        if any(ch.isalnum() for ch in word)
     }
 
 
@@ -192,12 +198,16 @@ async def sync_news(
             published = item.get("published_at")
             session.add(
                 NewsItem(
-                    news_id=str(item["news_id"]),
+                    # news_id is derived from (ticker, title-hash) so the same
+                    # story synced for two tickers (or re-synced later) cannot
+                    # collide on the primary key — dedup is the (ticker, hash)
+                    # unique constraint's job.
+                    news_id=f"{ticker}-{digest[:32]}",
                     ticker=ticker,
                     published_at=(
                         datetime.fromisoformat(str(published))
                         if published is not None
-                        else datetime.now(tz=datetime.now().astimezone().tzinfo)
+                        else datetime.now(tz=UTC)
                     ),
                     title=str(item["title"]),
                     summary=item.get("summary"),

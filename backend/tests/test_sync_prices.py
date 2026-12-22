@@ -136,3 +136,62 @@ def test_price_sync_error_is_typed() -> None:
     """PriceSyncError is a distinct, typed failure."""
     with pytest.raises(PriceSyncError):
         raise PriceSyncError("boom")
+
+
+class NanProvider:
+    """Provider emitting a NaN bar (Yahoo's incomplete trading day)."""
+
+    name = "nan-provider"
+
+    async def get_prices(self, ticker: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "ticker": ticker,
+                "date": "2026-12-17",
+                "open": Decimal("100"),
+                "high": Decimal("102"),
+                "low": Decimal("99"),
+                "close": Decimal("101"),
+                "adj_close": Decimal("100.8"),
+                "volume": 1_000_000,
+            },
+            {
+                "ticker": ticker,
+                "date": "2026-12-18",
+                "open": Decimal("nan"),
+                "high": Decimal("nan"),
+                "low": Decimal("nan"),
+                "close": Decimal("nan"),
+                "adj_close": Decimal("nan"),
+                "volume": 695_149,
+            },
+        ]
+
+
+async def test_nan_bars_skipped_not_stored(db_session: AsyncSession) -> None:
+    """NaN bars (incomplete trading day) are dropped, never stored."""
+    await _seed_companies(db_session, ["AAPL"])
+    result = await sync_prices(db_session, NanProvider(), ["AAPL"])
+
+    assert result.succeeded == ["AAPL"]
+    assert result.rows_upserted == 1  # only the valid bar
+    count = await db_session.scalar(
+        select(func.count()).select_from(PriceDaily).where(PriceDaily.ticker == "AAPL")
+    )
+    assert count == 1
+    # Indicators computed from the surviving bar only — no InvalidOperation.
+    assert result.indicators["AAPL"]["high_52w"] == Decimal("102")
+
+
+async def test_all_nan_bars_reported_as_no_data(db_session: AsyncSession) -> None:
+    """A ticker whose every bar is NaN is reported failed, not stored."""
+
+    class AllNanProvider(NanProvider):
+        async def get_prices(self, ticker: str) -> list[dict[str, Any]]:
+            rows = await super().get_prices(ticker)
+            return [row | {"close": Decimal("nan")} for row in rows[:1]]
+
+    await _seed_companies(db_session, ["AAPL"])
+    result = await sync_prices(db_session, AllNanProvider(), ["AAPL"])
+    assert result.succeeded == []
+    assert "AAPL" in result.failed

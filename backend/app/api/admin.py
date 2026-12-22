@@ -16,6 +16,7 @@ Endpoints:
 
 from __future__ import annotations
 
+import os
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -194,12 +195,14 @@ async def run_provider_suite(provider_name: str) -> list[dict[str, Any]]:
     """
     registry: dict[str, tuple[Any, tuple[str, ...]]] = {
         "edgar": (EdgarProvider(), ("universe", "statements")),
-        "finnhub": (
-            FinnhubProvider(api_key=__import__("os").environ.get("FINNHUB_API_KEY", "")),
-            ("news", "analyst_data", "insider_tx", "calendar", "peers"),
-        ),
         "yfinance": (YFinanceProvider(), ("prices", "fundamentals")),
     }
+    finnhub_key = os.environ.get("FINNHUB_API_KEY", "")
+    if finnhub_key:
+        registry["finnhub"] = (
+            FinnhubProvider(api_key=finnhub_key),
+            ("news", "analyst_data", "insider_tx", "calendar", "peers"),
+        )
     if provider_name not in registry:
         raise KeyError(provider_name)
     provider, domains = registry[provider_name]
