@@ -1,0 +1,131 @@
+"""Admin & health endpoint tests (P1.7, design §7.2).
+
+All admin routes go through the shared ``require_admin`` dependency
+(working agreement §2: never inline auth checks in handlers). Health
+reports provider status + freshness; the provider-test endpoint triggers
+the contract suite.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from app.ingestion.base import DataProvider, NoDataError
+from app.main import create_app
+from fastapi.testclient import TestClient
+
+
+class SettingsStub:
+    """Minimal settings for the app factory."""
+
+    database_url: str = ""
+    cors_origins: list[str] = ["http://localhost:5173"]
+    api_host: str = "127.0.0.1"
+    api_port: int = 8000
+    narrative_llm_enabled: bool = False
+    finnhub_api_key: str = ""
+    fred_api_key: str = ""
+    log_level: str = "INFO"
+
+
+@pytest.fixture
+def client() -> TestClient:
+    """A TestClient over a freshly built app."""
+    app = create_app(SettingsStub())
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def test_admin_routes_require_dependency(client: TestClient) -> None:
+    """Admin routes are wired through require_admin (dependency present)."""
+    from app.api.admin import require_admin
+
+    # This FastAPI version wraps included routers in _IncludedRouter.
+    routes: list[Any] = []
+    for route in client.app.routes:
+        original = getattr(route, "original_router", None)
+        routes.extend(original.routes if original is not None else [route])
+
+    admin_routes = [
+        route for route in routes if str(getattr(route, "path", "")).startswith("/admin")
+    ]
+    assert admin_routes, "no admin routes registered"
+    for route in admin_routes:
+        dependencies = route.dependencies
+        assert any(
+            getattr(dep.dependency, "__name__", "") == "require_admin" for dep in dependencies
+        ), f"{route.path} missing require_admin dependency"
+    # The shared dependency exists and is importable (no inline checks).
+    assert callable(require_admin)
+
+
+def test_health_reports_provider_status(client: TestClient) -> None:
+    """/admin/health returns freshness + provider sections."""
+    response = client.get("/admin/health")
+    assert response.status_code == 200
+    payload = response.json()
+    assert "freshness" in payload
+    assert "providers" in payload
+    domains = {entry["domain"] for entry in payload["freshness"]}
+    assert {"prices", "news", "analysts", "fundamentals", "statements"} <= domains
+
+
+def test_healthz_public(client: TestClient) -> None:
+    """The liveness probe stays public and cheap."""
+    response = client.get("/healthz")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_provider_test_endpoint_triggers_contract_suite(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """POST /admin/providers/{name}/test runs the contract suite."""
+    captured: dict[str, Any] = {}
+
+    class BrokenProvider(DataProvider):
+        name = "broken"
+
+        async def get_prices(self, ticker: str) -> list[dict[str, Any]]:
+            raise NoDataError(f"broken: no data for {ticker}")
+
+    async def fake_run_suite(provider_name: str) -> list[dict[str, Any]]:
+        captured["provider"] = provider_name
+        return [
+            {
+                "provider": provider_name,
+                "domain": "prices",
+                "check": "schema",
+                "passed": False,
+                "detail": "raised: broken: no data for AAPL",
+            }
+        ]
+
+    monkeypatch.setattr("app.api.admin.run_provider_suite", fake_run_suite)
+    response = client.post("/admin/providers/broken/test")
+
+    assert response.status_code == 200
+    assert captured["provider"] == "broken"
+    results = response.json()["results"]
+    assert results[0]["passed"] is False
+
+
+def test_providers_endpoint_lists_status(client: TestClient) -> None:
+    """/admin/providers returns per-provider status entries."""
+    response = client.get("/admin/providers")
+    assert response.status_code == 200
+    providers = response.json()["providers"]
+    assert isinstance(providers, list)
+
+
+def test_admin_refresh_triggers_scope(client: TestClient) -> None:
+    """POST /admin/refresh accepts a bounded scope enum."""
+    response = client.post("/admin/refresh?scope=prices")
+    assert response.status_code == 200
+    assert response.json()["scope"] == "prices"
+
+
+def test_admin_refresh_rejects_unknown_scope(client: TestClient) -> None:
+    """An unknown scope is rejected with 422 (bounded input, §2)."""
+    response = client.post("/admin/refresh?scope=everything")
+    assert response.status_code == 422

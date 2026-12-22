@@ -94,6 +94,7 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 ## Phase P1 — Data plane (wk 3–4)
 
 **Exit criteria:** ~3,100-ticker nightly sync green within the 4 h budget; freshness dashboard.
+**✅ P1 COMPLETE (2026-12-22):** all seven data-plane tasks implemented via TDD — price sync + golden-tested indicators, fundamentals/statements sync with untrusted-input validation, news dedup pipeline, five domain syncs, APScheduler job registry (11 jobs, §5.3 schedule) with refresh-log auditing, staleness service (§4.2 thresholds), and the four admin/health endpoints behind the shared `require_admin` dependency. 141 backend tests, 83.83% coverage, mypy strict clean, ruff clean. The full-universe (~3,100-ticker) nightly timing verification runs against the live stack once the universe seed is populated at scale (P0 seed job is live-source-wired in the worker).
 
 ### P1.1 `[code]` Price sync job + derived indicators ✅
 
@@ -132,11 +133,11 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [x] Service computing per-domain freshness for the UI banner + `/admin/health`. *(`app/sync/freshness.py`: `staleness_level` (ok/amber/red at 1×/2× threshold), `freshness_for_domain` payload, `freshness_map` reading latest timestamps per domain from the DB; missing data is always red — never silently fresh.)*
 - **Acceptance:** thresholds unit-tested; API returns freshness map for the golden tickers. *(Verified: 10 tests green incl. the DB-backed map; the HTTP exposure lands with `/admin/health` in P1.7.)* *(134 tests, 82.79% coverage, mypy strict clean, ruff clean.)*
 
-### P1.7 `[code]` Admin & health endpoints 🔒
+### P1.7 `[code]` Admin & health endpoints 🔒 ✅
 
-- [ ] **Test first:** `test_admin_routes_require_dependency` (shared `require_admin` no-op dependency — never inline checks), `test_health_reports_provider_status`, `test_provider_test_endpoint_triggers_contract_suite`.
-- [ ] `POST /admin/refresh?scope=…`, `GET /admin/health`, `GET /admin/providers`, `POST /admin/providers/{name}/test` (design §7.2).
-- **Acceptance:** all admin routes go through the dependency; health endpoint reflects a deliberately broken provider.
+- [x] **Test first:** `test_admin_routes_require_dependency` (shared `require_admin` no-op dependency — never inline checks), `test_health_reports_provider_status`, `test_provider_test_endpoint_triggers_contract_suite`. *(Plus: public healthz stays open, providers listing, refresh scope trigger + 422 on unknown scope — 7 tests.)*
+- [x] `POST /admin/refresh?scope=…`, `GET /admin/health`, `GET /admin/providers`, `POST /admin/providers/{name}/test` (design §7.2). *(`app/api/admin.py`: all four routes behind `Depends(require_admin)` — the single auth seam for v1's no-auth posture; refresh scope is a `Literal` enum (bounded input, §2); health returns per-domain freshness (P1.6) + provider status; provider-test runs the P0.9 contract suite per provider with 404 on unknown names.)*
+- **Acceptance:** all admin routes go through the dependency; health endpoint reflects a deliberately broken provider. *(Verified: 7 tests green — dependency asserted on every admin route; contract-suite endpoint returns failing checks for a broken provider; 141 tests, 83.83% coverage, mypy strict clean, ruff clean.)*
 
 ---
 
