@@ -82,11 +82,11 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 - [x] Wire results to `provider_health` + `/admin/providers` (endpoint lands in P1.7). *(Demotion wired via `ProviderChain.demote()`; the `/admin/providers` endpoint itself lands in P1.7 as planned.)*
 - **Acceptance:** contract suite runs for EDGAR/Finnhub/yfinance against fixtures in CI and against live APIs via explicit CLI flag only. *(Verified: 9 tests; CLI refuses without `--live`; 70 tests total, 89.19% coverage, mypy strict clean, ruff clean.)*
 
-### P0.10 `[code]` Universe seed job
+### P0.10 `[code]` Universe seed job ✅
 
-- [ ] **Test first:** `test_universe_seed_upserts_sp500_and_european_names`, `test_european_names_get_currency_and_index_flags`, `test_seed_is_idempotent`, `test_delisted_tickers_marked_inactive` (tickers absent from the refreshed source are flagged `active = false`, never deleted — price/news history must survive).
-- [ ] Job: EDGAR files (US) + Euro Stoxx 50 / DAX constituent lists (Wikipedia) → `company` rows with `currency`, `is_sp500`, index flags.
-- **Acceptance:** seed-job verification query returns S&P 500 + ~90 European names with currencies and index flags set; re-running the job changes nothing (idempotent). *(The HTTP endpoint exposing this lands in P2.7.)*
+- [x] **Test first:** `test_universe_seed_upserts_sp500_and_european_names`, `test_european_names_get_currency_and_index_flags`, `test_seed_is_idempotent`, `test_delisted_tickers_marked_inactive` (tickers absent from the refreshed source are flagged `active = false`, never deleted — price/news history must survive). *(Plus: rename-propagation and per-region currency tests — 7 tests.)*
+- [x] Job: EDGAR files (US) + Euro Stoxx 50 / DAX constituent lists (Wikipedia) → `company` rows with `currency`, `is_sp500`, index flags. *(`app/seeds/universe.py`: upsert semantics — `None` never clobbers an existing enrichment value (sector/exchange come from yfinance profiles later); delisted tickers flagged inactive via bulk update; `is_eurostoxx50`/`is_dax` columns added to `company` with Alembic migration `a7c1e9f42b30`. The live Wikipedia fetch lands with the P1.5 scheduler wiring — the seed job takes injected sources.)*
+- **Acceptance:** seed-job verification query returns S&P 500 + ~90 European names with currencies and index flags set; re-running the job changes nothing (idempotent). *(Verified in tests: upsert + idempotency + delist-flagging green against a real engine; the ~90-name live verification runs once the Wikipedia source is wired in P1.5. The HTTP endpoint exposing this lands in P2.7.)* *(77 tests, 89.58% coverage, mypy strict clean, ruff clean.)*
 
 ---
 

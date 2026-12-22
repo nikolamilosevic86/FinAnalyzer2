@@ -47,6 +47,8 @@ class Company(Base):
     industry: Mapped[str | None] = mapped_column(String(100))
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     is_sp500: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_eurostoxx50: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_dax: Mapped[bool] = mapped_column(Boolean, default=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
