@@ -44,7 +44,7 @@ export const HELP = {
   portfolioWizard:
     "The optimizer picks N names from the scored pool to maximize expected return minus risk aversion × half the variance, subject to your caps. The per-name cap limits any single position; the sector cap limits industry concentration; the liquidity floor excludes names that trade too little to build a position. Model estimates, not advice.",
   portfolioMetrics:
-    "Expected return and volatility are annualized model estimates (the return blends recent history with the score-implied anchor). The Sharpe ratio is return per unit of risk. Effective positions (1/HHI of the weights) expresses concentration in plain terms: 8.0 means the portfolio behaves like 8 equal positions.",
+    "Expected return and volatility are annualized model estimates (the return blends recent history with the score-implied anchor). The Sharpe ratio is (expected return − 4% risk-free rate) / volatility. Effective positions (1/HHI of the weights) expresses concentration in plain terms: 8.0 means the portfolio behaves like 8 equal positions.",
   allocationTable:
     "Each row is one holding: its weight in the portfolio, its sector, and its share of total portfolio risk. A share of risk above the weight means the position contributes more risk than its size suggests (concentration); a negative share means the position historically reduces portfolio risk (a diversifier). Model estimates, not advice.",
   frontierChart:

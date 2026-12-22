@@ -44,9 +44,13 @@ describe("OnboardingCallout", () => {
 describe("HelpPage", () => {
   it("renders plain-language sections for the main features", () => {
     renderWithClient(<HelpPage />);
-    expect(screen.getByText(/portfolio builder/i)).toBeTruthy();
-    expect(screen.getByText(/compare/i)).toBeTruthy();
-    expect(screen.getByText(/scoring pillars/i)).toBeTruthy();
+    // Section headings (unique by role).
+    const headings = screen.getAllByRole("heading").map((h) => h.textContent ?? "");
+    expect(headings).toContain("Portfolio Builder");
+    expect(headings).toContain("Compare");
+    expect(headings).toContain("How the scoring works");
+    expect(headings).toContain("Getting started in five steps");
+    expect(headings).toContain("Watchlist and portfolio candidates");
     // The not-advice caveat appears in the docs too.
     expect(screen.getAllByText(/not financial advice|not advice/i).length).toBeGreaterThan(0);
   });

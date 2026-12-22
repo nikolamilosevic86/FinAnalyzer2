@@ -27,6 +27,13 @@ services:
       CORS_ORIGINS: http://localhost:8080
       API_HOST: 0.0.0.0
       LOG_LEVEL: INFO
+      # Optional provider keys — set in the shell env or a .env next to this
+      # file; empty/absent means the provider domain is skipped (§4.3).
+      FINNHUB_API_KEY: ${FINNHUB_API_KEY:-}
+      FRED_API_KEY: ${FRED_API_KEY:-}
+      # Optional NVIDIA NIM narrative polish (default off).
+      NARRATIVE_LLM_ENABLED: ${NARRATIVE_LLM_ENABLED:-false}
+      NIM_API_KEY: ${NIM_API_KEY:-}
     # Host port 8001: 8000 is commonly taken by other local tooling.
     ports:
       - "8001:8000"
@@ -39,14 +46,16 @@ services:
       timeout: 5s
       retries: 5
 
-  # Scheduled-ingestion worker. Entry point lands in P1.5 (scheduler); until
-  # then this service exits immediately — harmless, kept for stack parity.
+  # Scheduled-ingestion worker: runs the APScheduler job registry
+  # (nightly syncs, hourly US / 4-hourly EU news, 15-min canary probes).
   worker:
     build: ../backend
     command: ["python", "-m", "app.worker"]
     environment:
       DATABASE_URL: postgresql+asyncpg://finanalyzer:finanalyzer@postgres:5432/finanalyzer
       LOG_LEVEL: INFO
+      FINNHUB_API_KEY: ${FINNHUB_API_KEY:-}
+      FRED_API_KEY: ${FRED_API_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy

@@ -289,7 +289,7 @@ subject to  Σ wᵢ = 1
             wᵢ = 0 for excluded tickers
 ```
 
-Solved with **cvxpy** (OSQP/ECOS backend; scipy SLSQP fallback). The same run also computes three reference portfolios on the frontier — **Min Volatility**, **Max Sharpe**, and the **user's risk-profile portfolio** — all displayed so the user sees where their choice sits.
+Solved with **scipy SLSQP** (direct QP solve with analytic gradients; a looser-tolerance retry handles the line-search edge case, and the start vector is deterministically tilted toward the highest-μ name to avoid a degenerate symmetric start). The same run also computes three reference portfolios on the frontier — **Min Volatility**, **Max Sharpe**, and the **user's risk-profile portfolio** — all displayed so the user sees where their choice sits.
 
 **Results view (layout)**
 
@@ -724,17 +724,18 @@ defaults: w = (0.25, 0.12, 0.22, 0.16, 0.13, 0.12)
 ```
 backend/
   app/
-    api/            # routers: universe, ranking, company, news, narrative, admin
-    services/       # ranking_service, company_service, news_service, narrative_service
-    scoring/        # pillar implementations, normalization, aggregation, backtest harness
-    portfolio/      # MPT optimizer (cvxpy), Ledoit-Wolf covariance, frontier, risk decomposition
-    ml/             # feature builder, training pipeline, inference, SHAP, model registry
-    nlp/            # sentiment (FinBERT), ABSA, dedup
-    ingestion/      # provider interface + implementations (yfinance, Finnhub,
-                    # EDGAR, FMP), provider chain, rate limiter, contract tests
-    db/             # SQLAlchemy models, repositories, migrations (Alembic)
-    core/           # config (pydantic-settings), logging, security, scheduler
-  tests/            # unit + integration (pytest), golden-file tests for scoring
+    api/            # routers: ranking, company (+detail/analysis), sentiment (news), compare, portfolio, admin
+    portfolio/      # MPT optimizer (scipy SLSQP), Ledoit-Wolf covariance, frontier, risk decomposition
+    scoring/        # pillar implementations, normalization, aggregation, runner, backtest harness
+    ml/             # feature builder, training pipeline, inference, SHAP, model registry, drift monitoring
+    nlp/            # sentiment (FinBERT), ABSA, aggregation, narrative engine, NIM polish, scoring worker
+    ingestion/      # provider interface + implementations (yfinance, Finnhub, EDGAR, FRED),
+                    # provider chain, rate limiter, contract tests
+    sync/           # per-domain sync jobs (prices, fundamentals, statements, news, analysts, ...)
+    seeds/          # universe seed (EDGAR + index constituents)
+    db/             # SQLAlchemy models, migrations (Alembic)
+    core/           # config (pydantic-settings), logging, errors (RFC 7807), scheduler
+  tests/            # unit + api (pytest), golden-file tests for scoring
   scripts/          # backfill, backtest CLI, seed universe
 ```
 
@@ -744,9 +745,9 @@ backend/
 - **SQLAlchemy 2.0 + Alembic** for Postgres; JSONB for flexible provider payloads with typed extraction at the service layer.
 - **APScheduler + Postgres-backed job queue** for scheduled/parallel ingestion in v1 (decision per §5.3: the ~4 h free-tier refresh budget does not need a distributed worker pool, and this removes two services from the deployment). **Celery + Redis** is the documented scale-up path if refresh times or concurrency outgrow a single node — the job interface is identical, so the swap is contained to `core/scheduler`.
 - **scikit-learn** (Random Forest reference model), **LightGBM** (challenger), **shap** for explanations; a simple `models/` directory with versioned artifacts + metadata serves as the model registry in v1 (mlflow is unnecessary overhead at this scale).
-- **cvxpy** (OSQP/ECOS) for the mean-variance QP in the Portfolio Builder (§4.4); **scikit-learn** `LedoitWolf` for covariance shrinkage; scipy SLSQP as solver fallback.
+- **scipy** `SLSQP` for the mean-variance QP in the Portfolio Builder (§4.4) — no extra dependency at N≤50; **scikit-learn** `LedoitWolf` for covariance shrinkage.
 - **Transformers** (`ProsusAI/finbert`) for document sentiment; ABSA via zero-shot NLI (`facebook/bart-large-mnli`) or LLM extraction behind the same interface so the implementation can swap.
-- **Rule-based narrative engine** (`narrative_service`): template + conditional-rule library over structured data — deterministic, golden-file tested, zero external dependency. Optional **NVIDIA NIM client** behind `NARRATIVE_LLM_ENABLED` (default off): free build.nvidia.com key via env, rate-limited, strict grounding (numbers must exist in the payload), automatic fallback to the rule-based text on any failure. No OpenAI/Azure dependency anywhere.
+- **Rule-based narrative engine** (`nlp/narrative.py`): template + conditional-rule library over structured data — deterministic, golden-file tested, zero external dependency. Optional **NVIDIA NIM client** (`nlp/nim_client.py` + `nlp/nim_polish.py`) behind `NARRATIVE_LLM_ENABLED` (default off; key via `NIM_API_KEY` env): free build.nvidia.com key, rate-limited, strict grounding (numbers must exist in the payload), automatic fallback to the rule-based text on any failure. No OpenAI/Azure dependency anywhere.
 - **Error contract:** all exceptions map to RFC 7807 `problem+json` responses via FastAPI exception handlers (user-safe `detail`, machine-readable `type`, no internals); `X-Correlation-ID` middleware ties every response to its structured log line (§4.8).
 
 **API surface (v1, REST, `/api/v1`)**

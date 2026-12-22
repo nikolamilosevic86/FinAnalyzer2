@@ -10,10 +10,19 @@ FinAnalyzer 2 is a web application that ranks ~3,100 US and European listed comp
 
 ## What it does
 
-- **Ranked dashboard** — S&P 500 by default, expandable to ~3,000 US names (Nasdaq/NYSE/AMEX screen) plus European large caps (Euro Stoxx 50 + DAX). Each company gets a 0–100 composite score with letter grade, risk band, and dividend yield.
-- **Company dashboard** — fundamentals vs. sector medians, price chart with sentiment overlay, color-coded news with aspect-based sentiment, sentiment time series, analyst ratings and price targets, executives and insider activity, peers, and a written short-term/long-term analysis.
-- **Portfolio Builder** — Markowitz mean-variance optimization (Ledoit–Wolf covariance, weight/sector constraints) with an efficient frontier, per-holding risk contributions, and a plain-language explanation of the result.
-- **Compare view** — side-by-side fundamentals, pillar scores, and risk for 2–4 tickers.
+- **Ranked dashboard** — S&P 500 by default, expandable to ~3,000 US names (Nasdaq/NYSE/AMEX screen) plus European large caps (Euro Stoxx 50 + DAX). Each company gets a 0–100 composite score with letter grade, confidence badge (how many of the six pillars had data), risk band, dividend yield, and a ▲/▼ rank change vs. the previous run. Server-side filters (universe, sector, score), CSV export of the current view, and a ★ watchlist persisted in the browser.
+- **Company dashboard** — nine sections per design §4.3: price chart with SMA50/200 overlays and a sentiment toggle, fundamentals vs. sector medians (▲/▼/●), Graham intrinsic value with margin of safety and raw inputs, the full six-pillar score breakdown with raw inputs (including per-model SHAP contributions), color-coded news with aspect chips and a click-to-filter sentiment time series, analyst ratings and price targets, executives and six-month insider activity, short-term/long-term analysis tabs, and same-sector peers with a send-to-compare button. Every metric carries a "How to read this" popover.
+- **Portfolio Builder** — Markowitz mean-variance optimization over the scored pool: pick N names (5–50), per-name cap (5–25%), sector cap (≤50%), risk aversion, and a currency-aware liquidity floor. Results show the allocation table with per-holding risk contributions, expected return/volatility/Sharpe/effective-N metrics, the efficient frontier (min-vol / max-Sharpe / your-γ markers with top-holdings tooltips), a correlation heatmap, and a rule-based "Why this portfolio" explanation. Save, reload, and export the allocation as CSV.
+- **Compare view** — side-by-side fundamentals, pillar scores, and risk for 2–4 tickers: metrics-as-rows with best-in-row chips (direction-aware), a six-pillar radar chart, and group-median deltas. Mixed-currency comparisons suppress the market-cap "best" chip rather than mis-rank without FX.
+- **Help & docs** — in-app plain-language documentation for every feature, an onboarding callout, and a "How to read this" affordance on every score, chart, and metric.
+
+## How to use it
+
+1. **Find candidates** — on the Dashboard, filter by universe/sector and sort by score. Click ★ to watchlist names worth researching.
+2. **Research a company** — click a row to open its dashboard. Read the score breakdown to see *why* it scores what it does; check the news sentiment and analyst consensus for context; add it to portfolio candidates if it looks interesting.
+3. **Compare finalists** — from a company page's peer panel or the Compare tab, put 2–4 names side by side. The radar shows shape-of-quality; the table shows who wins each metric.
+4. **Build a portfolio** — the Portfolio tab runs the optimizer over the scored pool. Adjust the parameters (or accept the defaults), press Optimize, and review the allocation, frontier position, and risk decomposition. Export the CSV if you want to take it to your broker.
+5. **Interpret everything with care** — every number is a model estimate from historical data. The app explains its own outputs; it never predicts or advises.
 
 ## How the ranking works
 
@@ -28,9 +37,29 @@ The composite score aggregates **six pillars**, each explainable down to its raw
 | News sentiment | 13% | FinBERT document sentiment + aspect-based sentiment (earnings, litigation, product, …), recency-weighted |
 | Analyst consensus | 12% | Rating distribution, price-target upside, revision trend |
 
-Every score is decomposable in the UI ("score breakdown"), models may disagree and the disagreement is shown, and missing data renders as `N/A` with a reason — never a fabricated number.
+Every score is decomposable in the UI ("score breakdown"), models may disagree and the disagreement is shown, and missing data renders as `N/A` with a reason — never a fabricated number. A company with more than three missing pillars gets no composite score at all (the row is greyed out rather than carrying a misleading number).
 
-Narratives are **rule-based by default** (deterministic, testable, no external dependency). An optional free [NVIDIA NIM](https://build.nvidia.com) polish pass is available behind a feature flag.
+Narratives are **rule-based by default** (deterministic, testable, no external dependency). An optional free [NVIDIA NIM](https://build.nvidia.com) polish pass is available behind the `NARRATIVE_LLM_ENABLED` flag; it falls back to the rule-based text on any failure and is always labeled "AI-polished (NVIDIA NIM), not financial advice".
+
+## The API
+
+The backend exposes a versioned REST API (OpenAPI docs at `/docs` on the API port). The main endpoints:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/v1/ranking` | Ranked list: pagination (≤200/page), universe/sector/score filters, explicit ticker list (powers the watchlist), ETag on the run |
+| `GET /api/v1/universe` | The tracked universe with index flags |
+| `GET /api/v1/company/{ticker}` | Profile, latest price + 52-week band, fundamentals vs. sector medians |
+| `GET /api/v1/company/{ticker}/prices·analysts·intrinsic-value·executives·peers` | Company detail domains (prices bounded 1–365 days) |
+| `GET /api/v1/company/{ticker}/score-breakdown·analysis` | Six-pillar breakdown with raw inputs; short/long-term analysis |
+| `GET /api/v1/company/{ticker}/news·sentiment-series` | News feed with sentiment; daily sentiment aggregates (window 7/30/90/365) |
+| `GET /api/v1/compare?tickers=A,B` | 2–4 ticker comparison with group-median deltas |
+| `POST /api/v1/portfolio/optimize` | Run the optimizer and persist the result (validated ranges; actionable 422s) |
+| `GET /api/v1/portfolio[·/{id}·/{id}/frontier]` | Saved portfolios, one reloaded identically, its frontier points |
+| `GET /healthz` | Liveness (no DB) |
+| `POST /admin/refresh`, `GET /admin/health`, `GET /admin/providers`, `POST /admin/providers/{name}/test` | Admin: trigger sync scopes, per-domain freshness, provider status, contract-suite probe — behind the shared `require_admin` dependency (mounted at `/admin`, not `/api/v1/admin`) |
+
+Every non-2xx response is RFC 7807 `application/problem+json` with a stable `type` and a correlation ID safe to quote in bug reports.
 
 ## Tech stack
 
@@ -38,7 +67,7 @@ Narratives are **rule-based by default** (deterministic, testable, no external d
 |---|---|
 | Frontend | React 18 + TypeScript, Vite, **HeroUI**, TanStack Query/Virtual, Recharts |
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2.0 + Alembic, Pydantic v2 |
-| ML / NLP | scikit-learn, LightGBM, SHAP, transformers (FinBERT), cvxpy |
+| ML / NLP | scikit-learn, LightGBM, SHAP, transformers (FinBERT), scipy SLSQP |
 | Data | PostgreSQL, SEC EDGAR (XBRL bulk), Finnhub, yfinance — **free tiers only** |
 | Deployment | **Podman** (rootless containers), `podman-compose` |
 
@@ -57,11 +86,35 @@ deploy/               podman-compose stack (postgres 5433, api 8001, frontend 80
 
 ## Getting started
 
-> Implementation is in progress — P0 (foundations) and P1 (data plane) are complete; scoring and UI follow the plan in [docs/implementation-plan.md](docs/implementation-plan.md). The steps below describe the developer workflow.
-
 **Prerequisites:** Python 3.12, Node.js 20+, [Podman](https://podman.io) (`brew install podman && podman machine init && podman machine start`).
 
-### Backend
+### The quick way (Podman, recommended)
+
+```bash
+git clone https://github.com/nikolamilosevic86/FinAnalyzer2 && cd FinAnalyzer2
+cp .env.example .env                  # fill in provider keys (optional but recommended)
+podman-compose -f deploy/podman-compose.yaml up -d
+```
+
+Then open **http://localhost:8080** (frontend), **http://localhost:8001/docs** (API docs). Postgres runs on host port **5433**.
+
+First data population: the worker runs the scheduled syncs automatically, or trigger a scope manually (`prices | fundamentals | news | analysts | statements` — admin routes are mounted at `/admin`, not `/api/v1/admin`):
+
+```bash
+curl -X POST "http://localhost:8001/admin/refresh?scope=prices"
+curl "http://localhost:8001/admin/health"          # per-domain freshness + provider status
+```
+
+After changing frontend/backend code, rebuild the affected image so the stack serves the new bundle (compose does **not** rebuild on `up`):
+
+```bash
+podman-compose -f deploy/podman-compose.yaml build frontend api
+podman-compose -f deploy/podman-compose.yaml up -d frontend api
+```
+
+### Developer workflow
+
+#### Backend
 
 ```bash
 cd backend
@@ -78,30 +131,23 @@ make run         # uvicorn on http://127.0.0.1:8000 (docs at /docs)
 .venv/bin/python scripts/smoke_price_sync.py           # 50-ticker smoke
 ```
 
-### Frontend
+#### Frontend
 
 ```bash
 cd frontend
-npm install
+npm install --legacy-peer-deps   # HeroUI's react-aria peer range lags React 18.3
 npm run lint     # eslint
 npm test         # vitest
 npm run coverage # vitest with >= 70% coverage gate
 npm run dev      # vite dev server on http://localhost:5173
 ```
 
-### Full stack (Podman)
+#### Database migrations
 
 ```bash
-podman-compose -f deploy/podman-compose.yaml up -d   # api, worker, postgres, frontend
-```
-
-Host ports avoid common conflicts: postgres **5433**, api **8001**, frontend **8080**. The `worker` service runs the APScheduler job registry (`python -m app.worker`) — nightly syncs, hourly US / 4-hourly EU news, and 15-minute canary probes.
-
-After changing frontend/backend code, rebuild the affected image so the stack serves the new bundle:
-
-```bash
-podman-compose -f deploy/podman-compose.yaml build frontend && \
-podman-compose -f deploy/podman-compose.yaml up -d frontend
+cd backend
+.venv/bin/alembic upgrade head      # apply
+.venv/bin/alembic downgrade -1      # revert one
 ```
 
 ### Browser smoke tests (Playwright)
