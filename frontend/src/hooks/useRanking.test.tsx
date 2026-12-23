@@ -1,0 +1,95 @@
+/**
+ * useRanking tests: snake_case API fields map to the camelCase row shape.
+ */
+import { renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useRanking } from "./useRanking";
+
+function wrapper({ children }: { children: ReactNode }) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
+const BASE_ROW = {
+  name: "Apple",
+  sector: "Technology",
+  currency: "USD",
+  score: 72.5,
+  grade: "B",
+  rank: 1,
+  pillars: { value: 80 },
+};
+
+function stubRanking(rows: unknown[]): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            run_id: "run-1",
+            computed_at: "2026-12-22T00:00:00Z",
+            total: rows.length,
+            page: 1,
+            page_size: 50,
+            rows,
+          }),
+          { status: 200 },
+        ),
+      ),
+    ),
+  );
+}
+
+describe("useRanking", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("maps snake_case risk_band, annualized_vol, and dividend_yield to the row shape", async () => {
+    stubRanking([
+      {
+        ...BASE_ROW,
+        ticker: "AAPL",
+        rank_change: 2,
+        risk_band: "High",
+        annualized_vol: 0.41,
+        dividend_yield: 0.005,
+      },
+    ]);
+    const { result } = renderHook(() => useRanking(), { wrapper });
+    await waitFor(() => {
+      expect(result.current.data).toBeDefined();
+    });
+    const row = result.current.data?.rows[0];
+    expect(row?.rankChange).toBe(2);
+    expect(row?.riskBand).toBe("High");
+    expect(row?.annualizedVol).toBe(0.41);
+    expect(row?.dividendYield).toBe(0.005);
+  });
+
+  it("maps a null risk_band to undefined and keeps null numeric fields null", async () => {
+    stubRanking([
+      {
+        ...BASE_ROW,
+        ticker: "AAPL",
+        rank_change: null,
+        risk_band: null,
+        annualized_vol: null,
+        dividend_yield: null,
+      },
+    ]);
+    const { result } = renderHook(() => useRanking(), { wrapper });
+    await waitFor(() => {
+      expect(result.current.data).toBeDefined();
+    });
+    const row = result.current.data?.rows[0];
+    expect(row?.riskBand).toBeUndefined();
+    expect(row?.annualizedVol).toBeNull();
+    expect(row?.dividendYield).toBeNull();
+  });
+});

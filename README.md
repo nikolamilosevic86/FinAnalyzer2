@@ -108,10 +108,16 @@ podman-compose -f deploy/podman-compose.yaml up -d
 
 Then open **http://localhost:8080** (frontend), **http://localhost:8001/docs** (API docs). Postgres runs on host port **5433**.
 
-First data population: the worker runs the scheduled syncs automatically, or trigger a scope manually (`prices | fundamentals | news | analysts | statements` — admin routes are mounted at `/admin`, not `/api/v1/admin`):
+First data population: the worker runs the scheduled syncs automatically (scoring at 02:30 after the nightly syncs), or start a scope manually (`universe | prices | fundamentals | news | analysts | statements | derived | sentiment | scoring` — admin routes are mounted at `/admin`, not `/api/v1/admin`). The dashboard stays empty until a scoring run publishes, so on a fresh install run them in order:
 
 ```bash
+curl -X POST "http://localhost:8001/admin/refresh?scope=universe"     # S&P 500 flags + listed US + EU names
 curl -X POST "http://localhost:8001/admin/refresh?scope=prices"
+curl -X POST "http://localhost:8001/admin/refresh?scope=statements"   # EDGAR annual statements
+curl -X POST "http://localhost:8001/admin/refresh?scope=derived"      # P/E, P/B, P/S, yield from statements + prices
+curl -X POST "http://localhost:8001/admin/refresh?scope=news"         # Yahoo / Finnhub headlines
+curl -X POST "http://localhost:8001/admin/refresh?scope=sentiment"    # FinBERT scoring (needs the nlp extra)
+curl -X POST "http://localhost:8001/admin/refresh?scope=scoring"      # publish the ranking
 curl "http://localhost:8001/admin/health"          # per-domain freshness + provider status
 ```
 

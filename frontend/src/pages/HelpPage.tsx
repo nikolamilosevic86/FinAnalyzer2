@@ -104,9 +104,11 @@ export function HelpPage() {
             </li>
             <li className="fa-step">
               <span>
-                <strong>Research a company</strong> — click a row to open its
-                dashboard. The score breakdown shows exactly why it scores what
-                it does.
+                <strong>Research a company</strong> — click a row (or its name)
+                to open its dashboard: fundamentals, annual financial
+                statements, news, analysts and peers. The score breakdown shows
+                exactly why it scores what it does. The page address is
+                shareable and the browser back button returns you to the list.
               </span>
             </li>
             <li className="fa-step">
@@ -149,6 +151,7 @@ export function HelpPage() {
         <Section title="Reading a company page">
           <p>{HELP.priceChartCompany}</p>
           <p>{HELP.fundamentalsGrid}</p>
+          <p>{HELP.financials}</p>
           <p>{HELP.intrinsicValue}</p>
           <p>{HELP.modelVotes}</p>
           <p>{HELP.sentimentChart}</p>

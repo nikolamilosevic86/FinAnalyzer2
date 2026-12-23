@@ -7,7 +7,7 @@ seam where a token check can be added later without touching handlers.
 
 Endpoints:
 
-- ``POST /admin/refresh?scope=…`` — trigger a sync job by bounded scope.
+- ``POST /admin/refresh?scope=…`` — start a sync/scoring job by bounded scope.
 - ``GET  /admin/health`` — provider status + per-domain freshness.
 - ``GET  /admin/providers`` — per-provider/domain status.
 - ``POST /admin/providers/{name}/test`` — run the contract suite for one
@@ -16,6 +16,7 @@ Endpoints:
 
 from __future__ import annotations
 
+import asyncio
 import os
 from typing import Any, Literal
 
@@ -38,7 +39,33 @@ logger = get_logger(__name__)
 _DB_SESSION = Depends(get_db_session)
 
 # Bounded refresh scopes (§7.2); validated by FastAPI, never free text.
-RefreshScope = Literal["prices", "fundamentals", "news", "analysts", "statements"]
+RefreshScope = Literal[
+    "universe",
+    "prices",
+    "fundamentals",
+    "news",
+    "analysts",
+    "statements",
+    "scoring",
+    "derived",
+    "sentiment",
+]
+
+# Scope → scheduler job (app.core.scheduler.build_registry).
+_SCOPE_JOBS: dict[str, str] = {
+    "universe": "universe_refresh",
+    "prices": "price_sync",
+    "fundamentals": "fundamentals_sync",
+    "news": "news_sync_us",
+    "analysts": "analyst_sync",
+    "statements": "statements_sync",
+    "scoring": "scoring_run",
+    "derived": "derived_fundamentals",
+    "sentiment": "sentiment_scoring",
+}
+
+# Strong references to in-flight background jobs (asyncio keeps weak refs).
+_RUNNING_JOBS: set[asyncio.Task[None]] = set()
 
 
 async def require_admin() -> None:
@@ -92,7 +119,8 @@ class RefreshResponse(BaseModel):
     """Response of ``POST /admin/refresh``."""
 
     scope: str = Field(description="The triggered scope")
-    status: str = Field(default="scheduled", description="Trigger status")
+    job: str = Field(description="The scheduler job started for the scope")
+    status: str = Field(default="started", description="Trigger status")
 
 
 def _provider_chain() -> ProviderChain:
@@ -139,18 +167,42 @@ def _chain_status(chain: ProviderChain, provider_name: str) -> str:
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 
 
-@router.post("/refresh", response_model=RefreshResponse)
+async def _run_job_in_background(job_name: str) -> None:
+    """Run one registry job with its own session; failures are logged only."""
+    from app.core.scheduler import build_registry, run_job
+    from app.db.session import get_session_factory
+
+    async with get_session_factory()() as session:
+        try:
+            await run_job(session, build_registry(), job_name)
+        except Exception as exc:  # noqa: BLE001 — audited in refresh_log by run_job
+            logger.error("admin_refresh_job_failed", job=job_name, error=str(exc))
+
+
+def _start_job(job_name: str) -> None:
+    """Start ``job_name`` as a background task (audited in ``refresh_log``)."""
+    task = asyncio.get_running_loop().create_task(_run_job_in_background(job_name))
+    _RUNNING_JOBS.add(task)
+    task.add_done_callback(_RUNNING_JOBS.discard)
+
+
+@router.post("/refresh", response_model=RefreshResponse, status_code=202)
 async def trigger_refresh(scope: RefreshScope) -> RefreshResponse:
-    """Trigger a sync job by scope (design §7.2).
+    """Start the sync/scoring job for a bounded scope (design §7.2).
+
+    The job runs in the background (progress and failures are audited in
+    ``refresh_log``); the request returns immediately with 202.
 
     Args:
         scope: The bounded job scope.
 
     Returns:
-        Acknowledgement with the scope; the job itself runs in the worker.
+        Acknowledgement with the scope and the started job name.
     """
-    logger.info("admin_refresh_triggered", scope=scope)
-    return RefreshResponse(scope=scope, status="scheduled")
+    job_name = _SCOPE_JOBS[scope]
+    _start_job(job_name)
+    logger.info("admin_refresh_triggered", scope=scope, job=job_name)
+    return RefreshResponse(scope=scope, job=job_name)
 
 
 @router.get("/health", response_model=HealthResponse)

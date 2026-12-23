@@ -2,7 +2,8 @@
  * CompanyPage — the company dashboard (P5.4, design §4.3).
  *
  * Sections in the design's order: 1 price/fundamentals header, 2
- * fundamentals grid, 3 Graham intrinsic value, 4 score breakdown, 5
+ * fundamentals grid, annual financial statements (SEC 10-K), 3 Graham
+ * intrinsic value, 4 score breakdown, 5
  * news & sentiment, 6 analysts, 7 executives, 8 analysis, 9 peers.
  * Every metric carries HowToRead help; missing data renders N/A with
  * reason (§4.3 data-gap rules).
@@ -14,6 +15,7 @@ import { useCompany, useScoreBreakdown } from "../hooks/useCompany";
 import { PanelErrorCard } from "../components/errors/PanelErrorCard";
 import { PriceChart } from "../components/company/PriceChart";
 import { FundamentalsGrid } from "../components/company/FundamentalsGrid";
+import { FinancialsPanel } from "../components/company/FinancialsPanel";
 import { IntrinsicValuePanel } from "../components/company/IntrinsicValuePanel";
 import { ScoreBreakdown } from "../components/company/ScoreBreakdown";
 import { NewsPanel } from "../components/news/NewsPanel";
@@ -26,7 +28,7 @@ import { ConfidenceBadge } from "../components/dashboard/ConfidenceBadge";
 import { TickerAvatar } from "../components/dashboard/RankingTable";
 import { GRADE_COLOR } from "../components/charts/chartTheme";
 import { ScoreRing } from "../components/ui/ScoreRing";
-import { formatCurrency } from "../lib/format";
+import { formatCurrency, formatPercent } from "../lib/format";
 import {
   addToWatchlist,
   isOnWatchlist,
@@ -58,7 +60,7 @@ function RangeBar({
     <div className="w-full max-w-xs">
       <div className="text-muted mb-1.5 flex justify-between text-[11px] font-medium tracking-wide uppercase">
         <span>52-week range</span>
-        <span className="num">{pos.toFixed(0)}%</span>
+        <span className="num">{formatPercent(pos / 100)}</span>
       </div>
       <div
         className="from-danger/50 via-warning/50 to-success/60 relative h-1.5 rounded-full bg-gradient-to-r"
@@ -300,6 +302,9 @@ export function CompanyPage({ ticker }: CompanyPageProps) {
           />
         </div>
       </div>
+
+      {/* Annual financial statements (SEC 10-K) */}
+      <FinancialsPanel ticker={profile.ticker} />
 
       {/* Sections 3 + 4: Graham intrinsic value, score breakdown */}
       <div className="grid gap-6 xl:grid-cols-5">

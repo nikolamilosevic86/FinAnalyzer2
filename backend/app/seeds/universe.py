@@ -2,17 +2,21 @@
 
 Upserts the tracked universe from two sources:
 
-- **US**: SEC EDGAR ``company_tickers.json`` (via
-  :class:`~app.ingestion.edgar.EdgarProvider`) — S&P 500-scale screen,
-  USD reporting currency, CIK retained for EDGAR joins.
+- **US**: SEC EDGAR ``company_tickers_exchange.json`` (via
+  :class:`~app.ingestion.edgar.EdgarProvider`) screened to Nasdaq + NYSE +
+  AMEX (+ CBOE) listings — USD reporting currency, CIK retained for EDGAR
+  joins. S&P 500 membership (``is_sp500``) and GICS sector come from the
+  Wikipedia constituent list (:class:`WikipediaSP500Source`).
 - **European**: Euro Stoxx 50 + DAX constituent lists (design §5.1.5) —
   EUR reporting currency, index-membership flags set.
 
 Semantics:
 
 - **Upsert**: existing rows get name/cik/currency/index flags refreshed;
-  fields not owned by the seed (e.g. ``sector`` from yfinance profiles)
-  are left untouched.
+  ``None`` never overwrites enrichment fields (e.g. ``industry`` from
+  yfinance profiles). S&P 500 members get the list's GICS sector.
+- **Fail closed on S&P 500 membership**: if the constituent list is
+  unavailable, existing ``is_sp500`` flags are kept (warning logged).
 - **Idempotent**: re-running produces no duplicates and no state resets.
 - **Delisted tickers are flagged, never deleted** (``active = false``) —
   price/news history must survive (implementation plan P0.10).
@@ -20,6 +24,7 @@ Semantics:
 
 from __future__ import annotations
 
+import html as html_lib
 import re
 from typing import Any, Protocol
 
@@ -27,8 +32,12 @@ import httpx
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import get_logger
 from app.db.models import Company
+from app.ingestion.base import ProviderError
 from app.ingestion.edgar import EdgarProvider
+
+logger = get_logger(__name__)
 
 # Wikipedia pages holding the constituent tables (design §5.1.5).
 _WIKIPEDIA_SOURCES: tuple[tuple[str, str], ...] = (
@@ -59,6 +68,8 @@ _COUNTRY_SUFFIX = {
 }
 
 _WIKI_BASE = "https://en.wikipedia.org/api/rest_v1/page/html"
+# Percent-encoded "&" — the REST API path segment is the page title.
+_SP500_PAGE = "List_of_S%26P_500_companies"
 _USER_AGENT = "FinAnalyzer2 research tool admin@finanalyzer2.dev"
 
 
@@ -69,6 +80,14 @@ class EuropeanSource(Protocol):
 
     async def get_constituents(self) -> list[dict[str, Any]]:
         """Return rows with ticker, name, index, currency."""
+        ...
+
+
+class SP500Source(Protocol):
+    """Source of S&P 500 constituent rows (membership + GICS sector)."""
+
+    async def get_constituents(self) -> list[dict[str, Any]]:
+        """Return rows with an EDGAR-style ``ticker`` and optional ``sector``."""
         ...
 
 
@@ -104,8 +123,6 @@ class WikipediaEuropeanSource:
         Raises:
             ProviderError: A page is unreachable or nothing parses.
         """
-        from app.ingestion.base import ProviderError
-
         rows: list[dict[str, Any]] = []
         for page, index_label in _WIKIPEDIA_SOURCES:
             try:
@@ -180,6 +197,101 @@ def _parse_constituents(html: str, *, index_label: str) -> list[dict[str, Any]]:
     return constituents
 
 
+class WikipediaSP500Source:
+    """S&P 500 constituent list from Wikipedia ``List_of_S&P_500_companies``.
+
+    Parses the constituents table (Symbol, Security, GICS Sector, ...) via
+    the Wikimedia REST HTML API (free, no auth; declared User-Agent). The
+    S&P 500 is the default dashboard universe (design §1 G1), so this list
+    drives the ``company.is_sp500`` membership flag.
+    """
+
+    name = "wikipedia-sp500"
+
+    def __init__(self, client: httpx.AsyncClient | None = None) -> None:
+        """Create the source.
+
+        Args:
+            client: Optional HTTP client (tests inject a mock transport).
+                Redirects are followed by default (Wikimedia REST API 307s).
+        """
+        self._client = client or httpx.AsyncClient(timeout=30.0, follow_redirects=True)
+        self._client.headers["User-Agent"] = _USER_AGENT
+
+    async def get_constituents(self) -> list[dict[str, Any]]:
+        """Fetch and parse the S&P 500 constituents table.
+
+        Returns:
+            One row per constituent: ``ticker`` (EDGAR-style, share-class
+            dots normalized to dashes, e.g. ``BRK-B``) and GICS ``sector``.
+
+        Raises:
+            ProviderError: The page is unreachable or nothing parses.
+        """
+        try:
+            response = await self._client.get(f"{_WIKI_BASE}/{_SP500_PAGE}")
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"wikipedia: fetch failed for {_SP500_PAGE}: {exc}") from exc
+        if response.status_code != 200:
+            raise ProviderError(f"wikipedia: HTTP {response.status_code} for {_SP500_PAGE}")
+        rows = _parse_sp500(response.text)
+        if not rows:
+            raise ProviderError("wikipedia: no S&P 500 constituents parsed")
+        return rows
+
+
+def _cell_text(cell_html: str) -> str:
+    """Strip tags and decode entities from one table cell."""
+    return html_lib.unescape(re.sub(r"<[^>]+>", "", cell_html)).strip()
+
+
+def _normalize_us_ticker(ticker: str) -> str:
+    """Normalize a US ticker to EDGAR form (``BRK.B`` → ``BRK-B``, upper)."""
+    return ticker.strip().upper().replace(".", "-")
+
+
+def _parse_sp500(html: str) -> list[dict[str, Any]]:
+    """Parse (ticker, GICS sector) rows from the S&P 500 constituents table.
+
+    Only tables whose header row has both a "Symbol" and a "GICS Sector"
+    column are read, so the "selected changes" table is ignored.
+
+    Args:
+        html: Wikimedia REST HTML of ``List_of_S&P_500_companies``.
+
+    Returns:
+        Rows with EDGAR-normalized ``ticker`` and ``sector`` (None if blank).
+    """
+    tables = re.findall(r"<table[^>]*wikitable(.*?)</table>", html, flags=re.DOTALL | re.IGNORECASE)
+    constituents: list[dict[str, Any]] = []
+    for table in tables:
+        table_rows = re.findall(r"<tr[^>]*>(.*?)</tr>", table, flags=re.DOTALL)
+        if not table_rows:
+            continue
+        headers = [
+            _cell_text(cell).lower()
+            for cell in re.findall(r"<th[^>]*>(.*?)</th>", table_rows[0], flags=re.DOTALL)
+        ]
+        symbol_col = _find_column(headers, ("symbol",))
+        sector_col = _find_column(headers, ("gics sector",))
+        if symbol_col is None or sector_col is None:
+            continue
+        for body_row in table_rows[1:]:
+            cells = [
+                _cell_text(cell)
+                for cell in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", body_row, flags=re.DOTALL)
+            ]
+            if len(cells) <= max(symbol_col, sector_col) or not cells[symbol_col]:
+                continue
+            constituents.append(
+                {
+                    "ticker": _normalize_us_ticker(cells[symbol_col]),
+                    "sector": cells[sector_col] or None,
+                }
+            )
+    return constituents
+
+
 def _find_column(headers: list[str], keywords: tuple[str, ...]) -> int | None:
     """Find the first header cell whose text contains a keyword."""
     for index, header in enumerate(headers):
@@ -193,22 +305,36 @@ async def seed_universe(
     *,
     edgar: EdgarProvider | None = None,
     european: EuropeanSource | None = None,
+    sp500: SP500Source | None = None,
 ) -> int:
     """Upsert the full universe and deactivate missing tickers.
+
+    US rows get ``is_sp500`` from the S&P 500 constituent list and their
+    GICS sector when the list provides one. If that list is unavailable
+    (``ProviderError``) the seed fails closed for membership: existing
+    ``is_sp500`` flags are left untouched and new US rows default to
+    non-members — never everyone flagged, never everyone cleared.
 
     Args:
         session: Active async database session.
         edgar: EDGAR provider (defaults to a real :class:`EdgarProvider`).
         european: European constituent source (defaults to Wikipedia).
+        sp500: S&P 500 constituent source (defaults to
+            :class:`WikipediaSP500Source`).
 
     Returns:
         The number of active company rows after the seed.
+
+    Raises:
+        ProviderError: The EDGAR universe or European lists are unavailable.
     """
     edgar = edgar or EdgarProvider()
     european = european or WikipediaEuropeanSource()
+    sp500 = sp500 or WikipediaSP500Source()
 
     us_rows = await edgar.get_universe()
     eu_rows = await european.get_constituents()
+    sp500_sectors = await _load_sp500(sp500)
 
     existing = {row.ticker: row for row in (await session.execute(select(Company))).scalars().all()}
 
@@ -216,20 +342,20 @@ async def seed_universe(
     for row in us_rows:
         ticker = row["ticker"].upper()
         seen.add(ticker)
-        _upsert(
-            session,
-            existing,
-            ticker=ticker,
-            fields={
-                "name": row["name"],
-                "cik": row.get("cik"),
-                "exchange": row.get("exchange"),
-                "sector": row.get("sector"),
-                "currency": row.get("currency", "USD"),
-                "is_sp500": True,
-                "active": True,
-            },
-        )
+        us_fields: dict[str, Any] = {
+            "name": row["name"],
+            "cik": row.get("cik"),
+            "exchange": row.get("exchange"),
+            "sector": row.get("sector"),
+            "currency": row.get("currency", "USD"),
+            "active": True,
+        }
+        if sp500_sectors is not None:
+            us_fields["is_sp500"] = ticker in sp500_sectors
+            us_fields["sector"] = sp500_sectors.get(ticker) or us_fields["sector"]
+        elif ticker not in existing:
+            us_fields["is_sp500"] = False
+        _upsert(session, existing, ticker=ticker, fields=us_fields)
 
     for row in eu_rows:
         ticker = row["ticker"].upper()
@@ -266,6 +392,21 @@ async def seed_universe(
     return len(
         (await session.execute(select(Company).where(Company.active.is_(True)))).scalars().all()
     )
+
+
+async def _load_sp500(source: SP500Source) -> dict[str, str | None] | None:
+    """Load S&P 500 membership as normalized ticker → GICS sector.
+
+    Returns:
+        The membership map, or ``None`` when the source failed (the caller
+        then leaves existing ``is_sp500`` flags untouched).
+    """
+    try:
+        rows = await source.get_constituents()
+    except ProviderError as exc:
+        logger.warning("sp500_constituents_unavailable", error=str(exc))
+        return None
+    return {_normalize_us_ticker(str(row["ticker"])): row.get("sector") for row in rows}
 
 
 def _upsert(

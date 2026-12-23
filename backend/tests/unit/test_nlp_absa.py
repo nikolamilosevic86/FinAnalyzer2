@@ -215,3 +215,34 @@ def test_score_aspects_convenience() -> None:
     )
     assert len(results) == 1
     assert results[0].aspect == "Earnings"
+
+
+# ---------------------------------------------------------------------------
+# Headline-only cap + enable flag
+# ---------------------------------------------------------------------------
+
+
+def test_long_text_truncated_to_headline_length() -> None:
+    """ABSA only ever sees headline-length text (bounded CPU cost per call)."""
+    from app.nlp.absa import ABSA_MAX_TEXT_CHARS
+
+    stub = StubZeroShot()
+    AspectService(pipeline=stub).score_aspects("x" * 10_000, headline_sentiment=0.0)
+    assert len(stub.calls[0]) == ABSA_MAX_TEXT_CHARS
+
+
+def test_absa_enabled_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ABSA is on unless ``ABSA_ENABLED`` turns it off."""
+    from app.nlp.absa import is_absa_enabled
+
+    monkeypatch.delenv("ABSA_ENABLED", raising=False)
+    assert is_absa_enabled() is True
+
+
+@pytest.mark.parametrize("raw", ["false", "0", "no", "off"])
+def test_absa_disabled_via_env(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    """``ABSA_ENABLED=false`` (or 0/no/off) disables ABSA."""
+    from app.nlp.absa import is_absa_enabled
+
+    monkeypatch.setenv("ABSA_ENABLED", raw)
+    assert is_absa_enabled() is False

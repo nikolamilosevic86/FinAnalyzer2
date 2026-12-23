@@ -37,8 +37,11 @@ _NUMERIC_FIELDS = (
     "market_cap",
     "book_value",
 )
-# Core fields a statement row must carry.
-_REQUIRED_STATEMENT_FIELDS = ("ticker", "period", "period_end", "stmt_type", "value")
+# Core fields a statement row must carry, plus either a scalar ``value`` or
+# a non-empty ``values`` concept map (EDGAR annual rows).
+_REQUIRED_STATEMENT_FIELDS = ("ticker", "period", "period_end", "stmt_type")
+_SCALAR_VALUE_FIELD = "value"
+_VALUES_FIELD = "values"
 # Optional statement fields flagged when absent.
 _OPTIONAL_STATEMENT_FIELDS = ("filed_at", "period_start", "form", "fy", "fp")
 
@@ -165,11 +168,35 @@ async def sync_fundamentals(
     return result
 
 
+def _is_number(value: Any) -> bool:
+    """Whether ``value`` is a real number (bools are not amounts)."""
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _numeric_values(values: Any) -> dict[str, int | float]:
+    """Keep only numeric entries of an untrusted ``values`` concept map."""
+    if not isinstance(values, dict):
+        return {}
+    return {str(concept): amount for concept, amount in values.items() if _is_number(amount)}
+
+
 def _validate_statement_row(row: dict[str, Any]) -> None:
-    """Validate core statement fields; raise on violation."""
+    """Validate core statement fields; raise on violation.
+
+    A row must carry ticker, period, period_end and stmt_type, and either a
+    scalar ``value`` or a ``values`` map with at least one numeric entry.
+
+    Raises:
+        StatementValidationError: A core field or every value is missing.
+    """
     for required in _REQUIRED_STATEMENT_FIELDS:
         if required not in row or row[required] in (None, ""):
             raise StatementValidationError(f"statement row missing required field: {required}")
+    has_scalar = row.get(_SCALAR_VALUE_FIELD) not in (None, "")
+    if not has_scalar and not _numeric_values(row.get(_VALUES_FIELD)):
+        raise StatementValidationError(
+            "statement row missing required field: value (or numeric values)"
+        )
 
 
 def _flag_missing(row: dict[str, Any]) -> dict[str, Any]:
@@ -180,6 +207,8 @@ def _flag_missing(row: dict[str, Any]) -> dict[str, Any]:
     is not "missing", it is out of scope for that source.
     """
     payload = dict(row)
+    if _VALUES_FIELD in payload:
+        payload[_VALUES_FIELD] = _numeric_values(payload[_VALUES_FIELD])
     missing = [
         name for name in _OPTIONAL_STATEMENT_FIELDS if name in row and payload.get(name) is None
     ]
@@ -204,7 +233,8 @@ async def sync_statements(
         tickers: Tickers to sync.
 
     Returns:
-        A :class:`SyncResult` with per-ticker outcomes.
+        A :class:`SyncResult` with per-ticker outcomes; a ticker whose rows
+        fail validation is recorded as failed (never aborts the run).
     """
     known = set((await session.execute(select(Company.ticker))).scalars().all())
     ordered = sorted(sources, key=lambda source: source.rank)
@@ -230,8 +260,16 @@ async def sync_statements(
             result.failed[ticker] = last_error or "no source returned statements"
             continue
 
+        # Validate the whole batch first: one malformed row fails the ticker
+        # (recorded, not raised) without writing a partial statement set.
+        try:
+            for row in rows:
+                _validate_statement_row(row)
+        except StatementValidationError as exc:
+            result.failed[ticker] = f"{chosen.name}: {exc}"
+            continue
+
         for row in rows:
-            _validate_statement_row(row)
             payload = _flag_missing(row)
             period = str(row["period"])
             stmt_type = str(row["stmt_type"])

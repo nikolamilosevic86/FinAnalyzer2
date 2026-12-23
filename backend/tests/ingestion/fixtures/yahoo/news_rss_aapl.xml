@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Yahoo! Finance: AAPL News</title>
+    <link>http://finance.yahoo.com/q/h?s=AAPL</link>
+    <description>Latest Financial News for AAPL</description>
+    <language>en-US</language>
+    <item>
+      <title>Apple unveils new &lt;i&gt;Vision&lt;/i&gt; headset</title>
+      <link>https://finance.yahoo.com/news/apple-unveils-vision-140000789.html?.tsrc=rss</link>
+      <description>&lt;p&gt;Apple on Monday &lt;a href="https://x.example"&gt;unveiled&lt;/a&gt; a headset.&lt;/p&gt;&lt;script&gt;alert(1)&lt;/script&gt;</description>
+      <guid isPermaLink="false">7d6c5b4a-4444-4c1b-9a8e-0b2d6f7a1c04</guid>
+      <pubDate>Mon, 22 Dec 2026 14:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Apple shares climb in early trading</title>
+      <link>https://finance.yahoo.com/news/apple-shares-climb-150000000.html</link>
+      <description>Shares rose 2% in early trading.</description>
+      <guid isPermaLink="true">https://finance.yahoo.com/news/apple-shares-climb-150000000.html</guid>
+      <pubDate>Mon, 22 Dec 2026 15:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Suspicious script link</title>
+      <link>javascript:alert(1)</link>
+      <description>Should be dropped.</description>
+      <guid isPermaLink="false">8e7d6c5b-5555-4c1b-9a8e-0b2d6f7a1c05</guid>
+      <pubDate>Mon, 22 Dec 2026 16:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

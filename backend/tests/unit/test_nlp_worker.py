@@ -242,3 +242,108 @@ async def test_result_shape(db_session: AsyncSession) -> None:
     assert result.scored == 3
     assert result.failed == 1
     assert result.error == "boom"
+
+
+# ---------------------------------------------------------------------------
+# Off-loop inference, ABSA toggle, per-run cap
+# ---------------------------------------------------------------------------
+
+
+async def test_model_calls_run_off_the_event_loop_thread(db_session: AsyncSession) -> None:
+    """Classifier calls run in a worker thread so they never block the loop."""
+    import threading
+
+    await _seed_news(db_session, ["AAPL"], per_ticker=1)
+    loop_thread = threading.get_ident()
+    threads: list[int] = []
+
+    class ThreadRecordingSentiment(StubSentiment):
+        def score(self, texts: list[str]) -> list[Any]:
+            threads.append(threading.get_ident())
+            return super().score(texts)
+
+    class ThreadRecordingAspects(StubAspects):
+        def score_aspects(self, text: str, *, headline_sentiment: float) -> list[Any]:
+            threads.append(threading.get_ident())
+            return super().score_aspects(text, headline_sentiment=headline_sentiment)
+
+    await score_pending_news(
+        db_session,
+        sentiment_service=ThreadRecordingSentiment(),
+        aspect_service=ThreadRecordingAspects(),
+    )
+    assert len(threads) == 2
+    assert loop_thread not in threads
+
+
+async def test_absa_disabled_stores_empty_aspects(db_session: AsyncSession) -> None:
+    """With ABSA disabled, rows store an empty aspect list and ABSA is never called."""
+    await _seed_news(db_session, ["AAPL"])
+
+    class FailingAspects(StubAspects):
+        def score_aspects(self, text: str, *, headline_sentiment: float) -> list[Any]:
+            raise AssertionError("ABSA must not run when disabled")
+
+    result = await score_pending_news(
+        db_session,
+        sentiment_service=StubSentiment(),
+        aspect_service=FailingAspects(),
+        absa_enabled=False,
+    )
+    assert result.scored == 2
+    rows = (await db_session.execute(select(NewsSentiment))).scalars().all()
+    assert [row.aspects_json for row in rows] == [{"aspects": []}, {"aspects": []}]
+
+
+async def test_absa_enabled_flag_defaults_from_env(
+    db_session: AsyncSession, monkeypatch: Any
+) -> None:
+    """``ABSA_ENABLED=false`` in the environment disables ABSA by default."""
+    monkeypatch.setenv("ABSA_ENABLED", "false")
+    await _seed_news(db_session, ["AAPL"], per_ticker=1)
+
+    class FailingAspects(StubAspects):
+        def score_aspects(self, text: str, *, headline_sentiment: float) -> list[Any]:
+            raise AssertionError("ABSA must not run when disabled")
+
+    result = await score_pending_news(
+        db_session, sentiment_service=StubSentiment(), aspect_service=FailingAspects()
+    )
+    assert result.scored == 1
+
+
+async def test_aspect_failure_leaves_items_unscored(db_session: AsyncSession) -> None:
+    """An ABSA model failure is isolated like a sentiment failure (no partial rows)."""
+    await _seed_news(db_session, ["AAPL"])
+
+    class ExplodingAspects(StubAspects):
+        def score_aspects(self, text: str, *, headline_sentiment: float) -> list[Any]:
+            raise RuntimeError("nli model failed")
+
+    result = await score_pending_news(
+        db_session,
+        sentiment_service=StubSentiment(),
+        aspect_service=ExplodingAspects(),
+        absa_enabled=True,
+    )
+    assert result.scored == 0
+    assert result.failed == 2
+    assert result.error == "nli model failed"
+    assert (await db_session.execute(select(NewsSentiment))).scalars().all() == []
+
+
+async def test_max_items_caps_one_pass(db_session: AsyncSession) -> None:
+    """``max_items`` bounds how many items one pass scores; the rest stay pending."""
+    await _seed_news(db_session, ["A", "B"], per_ticker=4)
+    sentiment = StubSentiment()
+    result = await score_pending_news(
+        db_session,
+        sentiment_service=sentiment,
+        aspect_service=StubAspects(),
+        batch_size=3,
+        max_items=5,
+    )
+    assert result.scored == 5
+    assert len(sentiment.scored) == 5
+    rows = (await db_session.execute(select(NewsSentiment))).scalars().all()
+    assert len(rows) == 5

@@ -20,6 +20,7 @@ from sqlalchemy.orm import aliased
 
 from app.api.deps import get_db_session
 from app.db.models import Company, CompositeScore, Score
+from app.scoring.pipeline import risk_band
 
 router = APIRouter(prefix="/api/v1")
 # Module-level singleton for Depends defaults (ruff B008).
@@ -43,6 +44,16 @@ class RankingRow(BaseModel):
         description="▲/▼ vs previous published run (positive = improved); None = first run",
     )
     pillars: dict[str, float] = Field(description="Per-pillar normalized scores")
+    risk_band: Literal["Low", "Moderate", "High"] | None = Field(
+        default=None,
+        description="Annualized-volatility band (Low < 20% ≤ Moderate ≤ 35% < High); null = N/A",
+    )
+    annualized_vol: float | None = Field(
+        default=None, description="Annualized 1y volatility, decimal fraction; null = N/A"
+    )
+    dividend_yield: float | None = Field(
+        default=None, description="Dividend yield, decimal fraction; null = N/A"
+    )
 
 
 class RankingResponse(BaseModel):
@@ -128,6 +139,11 @@ async def _run_rows(
             company_alias.name,
             company_alias.sector,
             company_alias.currency,
+            CompositeScore.annualized_vol,
+            CompositeScore.dividend_yield,
+            company_alias.is_sp500,
+            company_alias.is_eurostoxx50,
+            company_alias.is_dax,
         )
         .join(company_alias, company_alias.ticker == CompositeScore.ticker)
         .where(
@@ -159,8 +175,25 @@ async def _run_rows(
             "sector": sector,
             "currency": currency,
             "pillars": pillars.get(ticker, {}),
+            "annualized_vol": float(vol) if vol is not None else None,
+            "dividend_yield": float(dividend) if dividend is not None else None,
+            "is_sp500": bool(is_sp500),
+            "is_europe": bool(is_eurostoxx50) or bool(is_dax),
         }
-        for ticker, score, grade, rank, name, sector, currency in rows
+        for (
+            ticker,
+            score,
+            grade,
+            rank,
+            name,
+            sector,
+            currency,
+            vol,
+            dividend,
+            is_sp500,
+            is_eurostoxx50,
+            is_dax,
+        ) in rows
     ]
 
 
@@ -177,8 +210,10 @@ def _apply_filters(
         filtered = [row for row in filtered if row["sector"] == sector]
     if min_score is not None:
         filtered = [row for row in filtered if row["score"] >= min_score]
-    if universe == "europe":
-        filtered = [row for row in filtered if "." in row["ticker"]]
+    if universe == "sp500":
+        filtered = [row for row in filtered if row["is_sp500"]]
+    elif universe == "europe":
+        filtered = [row for row in filtered if row["is_europe"]]
     return filtered
 
 
@@ -251,6 +286,9 @@ async def get_ranking(
                 rank=row["rank"],
                 rank_change=_rank_delta(previous_ranks.get(row["ticker"]), row["rank"]),
                 pillars=row["pillars"],
+                risk_band=risk_band(row["annualized_vol"]),
+                annualized_vol=row["annualized_vol"],
+                dividend_yield=row["dividend_yield"],
             )
             for row in page_rows
         ],

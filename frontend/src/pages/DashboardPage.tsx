@@ -5,7 +5,7 @@
  * skeletons while loading, PanelErrorCard on failure, freshness banner,
  * CSV export of the current view.
  */
-import { ArrowDownToLine, Clock, Star } from "@gravity-ui/icons";
+import { ArrowDownToLine, Clock, Star, Database } from "@gravity-ui/icons";
 import {
   Button,
   Card,
@@ -204,9 +204,32 @@ export function DashboardPage({
     );
   }
 
+  // No published scoring run yet (fresh install: the API returns an empty
+  // run_id) — an actionable empty state, not a "no match" message. A
+  // published run with zero rows for the filter falls through below.
+  if (data !== undefined && data.run_id === "" && rows.length === 0) {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        <Card className="border-border/60 border p-2">
+          <EmptyState icon={<Database className="size-5" />} height={220}>
+            <p className="text-foreground font-medium">
+              {HELP.noScoringRunTitle}
+            </p>
+            <p className="mt-1">{HELP.noScoringRunBody}</p>
+            <code className="bg-surface mt-2 inline-block rounded-md px-2 py-1 text-xs">
+              {HELP.noScoringRunCommand}
+            </code>
+          </EmptyState>
+        </Card>
+      </div>
+    );
+  }
+
   const totalPages = data
     ? Math.max(1, Math.ceil(data.total / data.page_size))
     : 1;
+  const trimmedQuery = query.trim();
 
   return (
     <div className="flex flex-col gap-6">
@@ -249,7 +272,9 @@ export function DashboardPage({
 
         {visibleRows.length === 0 ? (
           <EmptyState height={160}>
-            No companies match “{query}” on this page.
+            {trimmedQuery && rows.length > 0
+              ? `No companies match “${trimmedQuery}” on this page.`
+              : HELP.emptyRankingPage}
           </EmptyState>
         ) : (
           <RankingTable

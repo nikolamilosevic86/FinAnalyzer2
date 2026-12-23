@@ -12,7 +12,7 @@ import {
   ChevronsExpandVertical,
 } from "@gravity-ui/icons";
 import { Button } from "@heroui/react";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useState, type MouseEvent } from "react";
 import { PILLAR_KEYS, PILLAR_LABELS, type RankingRow } from "../../api/types";
 import { ConfidenceBadge } from "./ConfidenceBadge";
 import { RiskBandChip } from "./RiskBandChip";
@@ -26,6 +26,19 @@ interface RankingTableProps {
 }
 
 type SortKey = "score" | "ticker" | "name";
+
+/**
+ * True when a click started on an interactive control inside the row
+ * (ticker/name buttons, the expand chevron) — those handle themselves, so
+ * the row-level "open company" handler must not fire a second time.
+ */
+function isFromInteractiveControl(event: MouseEvent<HTMLElement>): boolean {
+  const target = event.target;
+  return (
+    target instanceof Element &&
+    target.closest("button, a, input, [role='button']") !== null
+  );
+}
 type SortDir = "asc" | "desc";
 
 /** Format a dividend yield as a percentage; null → N/A (never 0). */
@@ -185,7 +198,16 @@ export function RankingTable({ rows, onOpenCompany }: RankingTableProps) {
             return (
               <Fragment key={row.ticker}>
                 <tr
-                  className={`fa-row-hover transition-colors ${isOpen ? "[&>td]:bg-surface-secondary/60" : ""}`}
+                  onClick={
+                    onOpenCompany
+                      ? (event) => {
+                          if (!isFromInteractiveControl(event)) {
+                            onOpenCompany(row.ticker);
+                          }
+                        }
+                      : undefined
+                  }
+                  className={`fa-row-hover transition-colors ${onOpenCompany ? "cursor-pointer" : ""} ${isOpen ? "[&>td]:bg-surface-secondary/60" : ""}`}
                 >
                   <td className="text-muted num text-xs font-medium">
                     {row.rank}
@@ -213,7 +235,20 @@ export function RankingTable({ rows, onOpenCompany }: RankingTableProps) {
                     </div>
                   </td>
                   <td className="max-w-[16rem]">
-                    <div className="truncate font-medium">{row.name}</div>
+                    <div className="truncate font-medium">
+                      {onOpenCompany ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCompany(row.ticker)}
+                          className="hover:text-accent max-w-full truncate rounded-md text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+                          aria-label={`view ${row.name} details`}
+                        >
+                          {row.name}
+                        </button>
+                      ) : (
+                        row.name
+                      )}
+                    </div>
                     {row.sector && (
                       <div className="text-muted truncate text-xs">
                         {row.sector}
@@ -243,7 +278,7 @@ export function RankingTable({ rows, onOpenCompany }: RankingTableProps) {
                   </td>
                   <td>
                     <RiskBandChip
-                      band={row.riskBand ?? "Moderate"}
+                      band={row.riskBand}
                       annualizedVol={row.annualizedVol ?? null}
                     />
                   </td>
@@ -265,7 +300,7 @@ export function RankingTable({ rows, onOpenCompany }: RankingTableProps) {
                       </span>
                     )}
                   </td>
-                  <td>
+                  <td onClick={(event) => event.stopPropagation()}>
                     <Button
                       isIconOnly
                       size="sm"
@@ -315,6 +350,18 @@ export function RankingTable({ rows, onOpenCompany }: RankingTableProps) {
                           );
                         })}
                       </div>
+                      {onOpenCompany && (
+                        <div className="mt-4 flex justify-end">
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            aria-label={`view full ${row.ticker} company page`}
+                            onPress={() => onOpenCompany(row.ticker)}
+                          >
+                            View full company page →
+                          </Button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 )}

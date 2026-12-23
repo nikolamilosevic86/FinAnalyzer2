@@ -20,7 +20,11 @@ import { ExecutivesPanel } from "./ExecutivesPanel";
 import { PeerPanel } from "./PeerPanel";
 import { AnalysisTabs } from "./AnalysisTabs";
 import { smaSeries } from "../../lib/sma";
-import { formatCurrency, formatDeltaPercent, formatPercent } from "../../lib/format";
+import {
+  formatCurrency,
+  formatDeltaPercent,
+  formatPercent,
+} from "../../lib/format";
 import type {
   AnalystsResponse,
   AnalysisResponse,
@@ -74,7 +78,14 @@ const METRICS: MetricComparison[] = [
 const BREAKDOWN: ScoreBreakdownResponse = {
   ticker: "AAPL",
   run_id: "score-abc",
-  composite: { score: 72.5, grade: "B", rank: 1, rank_change: null, run_id: "score-abc", computed_at: "2026-12-22T01:00:00Z" },
+  composite: {
+    score: 72.5,
+    grade: "B",
+    rank: 1,
+    rank_change: null,
+    run_id: "score-abc",
+    computed_at: "2026-12-22T01:00:00Z",
+  },
   pillars: [
     {
       pillar: "graham",
@@ -83,7 +94,13 @@ const BREAKDOWN: ScoreBreakdownResponse = {
       inputs: { eps: 6.0, intrinsic_v: 150.0, margin_of_safety: 0.32 },
       reason: null,
     },
-    { pillar: "ml", normalized: null, weight: null, inputs: null, reason: "no ML model predictions available" },
+    {
+      pillar: "ml",
+      normalized: null,
+      weight: null,
+      inputs: null,
+      reason: "no ML model predictions available",
+    },
   ],
 };
 
@@ -117,7 +134,12 @@ const ANALYSIS: AnalysisResponse = {
   ticker: "AAPL",
   short_term: {
     upcoming_earnings: [
-      { earnings_date: "2027-01-28", eps_estimate: 2.35, revenue_estimate: null, hour: "amc" },
+      {
+        earnings_date: "2027-01-28",
+        eps_estimate: 2.35,
+        revenue_estimate: null,
+        hour: "amc",
+      },
     ],
     sentiment_snapshot: {
       recency_weighted: 0.2,
@@ -130,15 +152,29 @@ const ANALYSIS: AnalysisResponse = {
   },
   long_term: {
     model_votes: [
-      { model_name: "random_forest", model_version: "random_forest-abc", probability: 0.81, label: "BUY" },
+      {
+        model_name: "random_forest",
+        model_version: "random_forest-abc",
+        probability: 0.81,
+        label: "BUY",
+      },
     ],
-    composite: { score: 72.5, grade: "B", rank: 1, rank_change: null, run_id: "score-abc", computed_at: "2026-12-22T01:00:00Z" },
+    composite: {
+      score: 72.5,
+      grade: "B",
+      rank: 1,
+      rank_change: null,
+      run_id: "score-abc",
+      computed_at: "2026-12-22T01:00:00Z",
+    },
     pillar_scores: { graham: 65.0 },
   },
 };
 
 function renderWithClient(ui: ReactElement): void {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 
@@ -148,11 +184,15 @@ function mockCompanyFetch(): void {
     vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/prices")) {
-        return Promise.resolve(new Response(JSON.stringify(PRICES), { status: 200 }));
+        return Promise.resolve(
+          new Response(JSON.stringify(PRICES), { status: 200 }),
+        );
       }
       if (url.includes("/sentiment-series")) {
         return Promise.resolve(
-          new Response(JSON.stringify({ ticker: "AAPL", points: [] }), { status: 200 }),
+          new Response(JSON.stringify({ ticker: "AAPL", points: [] }), {
+            status: 200,
+          }),
         );
       }
       if (url.includes("/intrinsic-value")) {
@@ -171,19 +211,29 @@ function mockCompanyFetch(): void {
         );
       }
       if (url.includes("/score-breakdown")) {
-        return Promise.resolve(new Response(JSON.stringify(BREAKDOWN), { status: 200 }));
+        return Promise.resolve(
+          new Response(JSON.stringify(BREAKDOWN), { status: 200 }),
+        );
       }
       if (url.includes("/analysts")) {
-        return Promise.resolve(new Response(JSON.stringify(ANALYSTS), { status: 200 }));
+        return Promise.resolve(
+          new Response(JSON.stringify(ANALYSTS), { status: 200 }),
+        );
       }
       if (url.includes("/executives")) {
-        return Promise.resolve(new Response(JSON.stringify(EXECUTIVES), { status: 200 }));
+        return Promise.resolve(
+          new Response(JSON.stringify(EXECUTIVES), { status: 200 }),
+        );
       }
       if (url.includes("/peers")) {
-        return Promise.resolve(new Response(JSON.stringify(PEERS), { status: 200 }));
+        return Promise.resolve(
+          new Response(JSON.stringify(PEERS), { status: 200 }),
+        );
       }
       if (url.includes("/analysis")) {
-        return Promise.resolve(new Response(JSON.stringify(ANALYSIS), { status: 200 }));
+        return Promise.resolve(
+          new Response(JSON.stringify(ANALYSIS), { status: 200 }),
+        );
       }
       return Promise.resolve(new Response("{}", { status: 404 }));
     }),
@@ -237,8 +287,20 @@ describe("PriceChart", () => {
     await waitFor(() => {
       expect(screen.getByRole("img", { name: /adjusted close/i })).toBeTruthy();
     });
-    expect(screen.getByRole("img", { name: /50- and 200-day moving averages/i })).toBeTruthy();
+    expect(
+      screen.getByRole("img", { name: /50- and 200-day moving averages/i }),
+    ).toBeTruthy();
     expect(screen.getByText("2026-10-01", { selector: "td" })).toBeTruthy();
+  });
+
+  it("shows the price change over the range as a signed one-decimal percentage", async () => {
+    mockCompanyFetch();
+    renderWithClient(<PriceChart ticker="AAPL" currency="USD" />);
+    await waitFor(() => {
+      expect(screen.getByRole("img", { name: /adjusted close/i })).toBeTruthy();
+    });
+    // 102 → 161 over the 1Y window: +57.84…% → "+57.8%".
+    expect(screen.getByText(/^\+57\.8%/)).toBeTruthy();
   });
 
   it("toggles the sentiment overlay on and off", async () => {
@@ -249,7 +311,9 @@ describe("PriceChart", () => {
     });
     const toggle = screen.getByRole("checkbox", { name: /sentiment overlay/i });
     expect(
-      screen.getByRole("img", { name: /with 50- and 200-day moving averages$/i }),
+      screen.getByRole("img", {
+        name: /with 50- and 200-day moving averages$/i,
+      }),
     ).toBeTruthy();
     fireEvent.click(toggle);
     expect(
@@ -264,12 +328,36 @@ describe("PriceChart", () => {
 
 describe("FundamentalsGrid", () => {
   it("shows value, sector median, and the ▲/▼ marker with delta", () => {
-    render(<FundamentalsGrid metrics={METRICS} currency="USD" asOf="2026-12-22" />);
+    render(
+      <FundamentalsGrid metrics={METRICS} currency="USD" asOf="2026-12-22" />,
+    );
     expect(screen.getByTestId("metric-pe_ratio").textContent).toContain("P/E");
     expect(screen.getByText("+100.0%")).toBeTruthy();
     // The ▲ marker sits in the same cell as the delta (aria-hidden glyph).
     const deltaCell = screen.getByText("+100.0%").closest("td");
     expect(deltaCell?.textContent).toContain("▲");
+  });
+
+  it("labels trailing EPS and formats it in the reporting currency", () => {
+    render(
+      <FundamentalsGrid
+        metrics={[
+          {
+            metric: "eps_ttm",
+            value: 8.98,
+            sector_median: 4.5,
+            delta: 4.48,
+            delta_pct: 0.9956,
+            reason: null,
+          },
+        ]}
+        currency="EUR"
+        asOf="2026-12-22"
+      />,
+    );
+    expect(screen.getByTestId("metric-eps_ttm").textContent).toBe("EPS (TTM)");
+    expect(screen.getByText("€8.98")).toBeInTheDocument();
+    expect(screen.getByText("€4.50")).toBeInTheDocument();
   });
 
   it("renders N/A with reason for missing metrics", () => {
@@ -338,15 +426,21 @@ describe("ScoreBreakdown", () => {
     });
     expect(screen.getByText("Graham")).toBeTruthy();
     expect(screen.getByText(/weight 16%/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /expand graham inputs/i }));
-    expect(screen.getByTestId("pillar-inputs-graham").textContent).toContain("150");
+    fireEvent.click(
+      screen.getByRole("button", { name: /expand graham inputs/i }),
+    );
+    expect(screen.getByTestId("pillar-inputs-graham").textContent).toContain(
+      "150",
+    );
   });
 
   it("shows N/A with reason for missing pillars", async () => {
     mockCompanyFetch();
     renderWithClient(<ScoreBreakdown ticker="AAPL" />);
     await waitFor(() => {
-      expect(screen.getByText(/no ML model predictions available/i)).toBeTruthy();
+      expect(
+        screen.getByText(/no ML model predictions available/i),
+      ).toBeTruthy();
     });
   });
 });
@@ -362,7 +456,9 @@ describe("AnalystPanel", () => {
     await waitFor(() => {
       expect(screen.getByText(/mean target \$120\.00/)).toBeTruthy();
     });
-    expect(screen.getByText("Strong buy:").closest("li")?.textContent).toContain("5");
+    expect(
+      screen.getByText("Strong buy:").closest("li")?.textContent,
+    ).toContain("5");
     expect(screen.getByText(/12 analysts/)).toBeTruthy();
   });
 
@@ -371,10 +467,9 @@ describe("AnalystPanel", () => {
       "fetch",
       vi.fn(() =>
         Promise.resolve(
-          new Response(
-            JSON.stringify({ ...ANALYSTS, analyst_count: 3 }),
-            { status: 200 },
-          ),
+          new Response(JSON.stringify({ ...ANALYSTS, analyst_count: 3 }), {
+            status: 200,
+          }),
         ),
       ),
     );
@@ -414,7 +509,9 @@ describe("PeerPanel", () => {
       expect(screen.getAllByText("MSFT").length).toBeGreaterThan(0);
     });
     expect(screen.getByText("70.2")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /send msft to compare/i })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /send msft to compare/i }),
+    ).toBeTruthy();
   });
 });
 

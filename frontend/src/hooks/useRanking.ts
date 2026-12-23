@@ -17,6 +17,41 @@ export interface RankingParams {
   tickers?: string;
 }
 
+/** Raw ranking row as emitted by the API (snake_case extras). */
+type RawRankingRow = Omit<RankingRow, "riskBand"> & {
+  riskBand?: RankingRow["riskBand"] | null;
+  rank_change?: number | null;
+  risk_band?: RankingRow["riskBand"] | null;
+  annualized_vol?: number | null;
+  dividend_yield?: number | null;
+};
+
+/**
+ * Map one API row to the UI row shape.
+ *
+ * A null/absent risk band stays absent (rendered as N/A with reason);
+ * annualized volatility and dividend yield (decimal fractions) keep null
+ * so the table can show N/A rather than a fabricated 0.
+ */
+function toRankingRow(row: RankingRow): RankingRow {
+  const {
+    rank_change,
+    risk_band,
+    annualized_vol,
+    dividend_yield,
+    riskBand: camelBand,
+    ...rest
+  } = row as RawRankingRow;
+  const riskBand = camelBand ?? risk_band ?? null;
+  return {
+    ...rest,
+    rankChange: rest.rankChange ?? rank_change ?? null,
+    annualizedVol: rest.annualizedVol ?? annualized_vol ?? null,
+    dividendYield: rest.dividendYield ?? dividend_yield ?? null,
+    ...(riskBand !== null ? { riskBand } : {}),
+  };
+}
+
 function buildQuery(params: RankingParams): string {
   const search = new URLSearchParams();
   if (params.page !== undefined) search.set("page", String(params.page));
@@ -49,16 +84,10 @@ export function useRanking(
         `/api/v1/ranking${buildQuery(rest)}`,
       );
       const body = (await response.json()) as RankingResponse;
-      // The API emits snake_case `rank_change`; the UI reads `rankChange`.
+      // The API emits snake_case fields; the UI reads camelCase.
       return {
         ...body,
-        rows: (body.rows ?? []).map((row) => {
-          const raw = row as RankingRow & { rank_change?: number | null };
-          return {
-            ...row,
-            rankChange: raw.rankChange ?? raw.rank_change ?? null,
-          };
-        }),
+        rows: (body.rows ?? []).map(toRankingRow),
       };
     },
     enabled,

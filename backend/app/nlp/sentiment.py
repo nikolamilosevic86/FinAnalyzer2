@@ -10,6 +10,12 @@ FinBERT (`ProsusAI/finbert`) document-level sentiment for news headlines:
 The classifier is injectable so tests run against a stub (CI never
 downloads models); the real model is exercised via the live smoke test
 (``RUN_LIVE_NLP=1``) and in production.
+
+Model downloads go through ``huggingface_hub`` with TLS verification always
+on. Behind a TLS-intercepting proxy, point the standard CA environment
+variables at the corporate bundle (``SSL_CERT_FILE``/``SSL_CERT_DIR`` for the
+httpx-based hub client, ``REQUESTS_CA_BUNDLE`` for requests-based versions)
+— never disable verification.
 """
 
 from __future__ import annotations

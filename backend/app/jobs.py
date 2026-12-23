@@ -18,6 +18,8 @@ from app.ingestion.chain import ProviderChain
 from app.ingestion.contract import ContractSuite
 from app.ingestion.edgar import EdgarProvider
 from app.ingestion.finnhub import FinnhubProvider
+from app.ingestion.yahoo_chart import YahooChartProvider
+from app.ingestion.yahoo_news import YahooNewsProvider
 from app.ingestion.yfinance import YFinanceProvider
 from app.seeds.universe import seed_universe
 from app.sync.domains import (
@@ -40,16 +42,21 @@ def _finnhub() -> FinnhubProvider | None:
 
 
 def _price_chain() -> ProviderChain:
-    """The price-domain chain: yfinance only (free tier)."""
-    return ProviderChain([YFinanceProvider()])
+    """The price-domain chain: yfinance first, Yahoo chart API fallback.
+
+    The chart endpoint needs no cookie/crumb, so it keeps prices flowing
+    when yfinance's session handshake is rate-limited (never single-sourced).
+    """
+    return ProviderChain([YFinanceProvider(), YahooChartProvider()])
 
 
 def _news_chain() -> ProviderChain:
-    """The news chain: Finnhub first (US), yfinance fallback (EU)."""
+    """The news chain: Finnhub first (when keyed), Yahoo search/RSS, then yfinance."""
     providers: list[Any] = []
     finnhub = _finnhub()
     if finnhub is not None:
         providers.append(finnhub)
+    providers.append(YahooNewsProvider())
     providers.append(YFinanceProvider())
     return ProviderChain(providers)
 
@@ -209,6 +216,27 @@ async def bond_yield_sync_job(session: AsyncSession) -> dict[str, Any]:
 
     result = await sync_bond_yields(session, FredProvider(), "AAA")
     return {"succeeded": len(result.succeeded), "failed": len(result.failed)}
+
+
+async def derived_fundamentals_job(session: AsyncSession) -> dict[str, Any]:
+    """Derive valuation ratios from EDGAR statements + Yahoo chart prices/dividends."""
+    from app.sync.derived_fundamentals import derived_fundamentals_job as run
+
+    return await run(session)
+
+
+async def sentiment_scoring_job(session: AsyncSession) -> dict[str, Any]:
+    """Score unscored news items with FinBERT (+ optional ABSA)."""
+    from app.nlp.job import sentiment_scoring_job as run
+
+    return await run(session)
+
+
+async def scoring_run_job(session: AsyncSession) -> dict[str, Any]:
+    """Nightly scoring run after the syncs (design §5.3 job 7)."""
+    from app.scoring.job import scoring_run_job as run
+
+    return await run(session)
 
 
 async def canary_probe_job(session: AsyncSession) -> dict[str, Any]:

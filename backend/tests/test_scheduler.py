@@ -92,6 +92,7 @@ async def test_registry_covers_design_schedule() -> None:
         "canary_probe",
     }
     assert expected <= set(registry.names())
+    assert "scoring_run" in registry.names()
     # US news hourly, EU news 4-hourly (§5.1.5).
     assert registry.get("news_sync_us").cron == "0 * * * *"
     assert registry.get("news_sync_eu").cron == "0 */4 * * *"
@@ -123,3 +124,52 @@ async def test_refresh_log_run_id_unique_and_timestamped(db_session: AsyncSessio
     if started.tzinfo is None:  # SQLite returns naive UTC datetimes
         started = started.replace(tzinfo=UTC)
     assert started <= datetime.now(tz=UTC)
+
+
+def test_scoring_run_scheduled_after_nightly_syncs() -> None:
+    """Design §5.3 job 7: the scoring run follows the nightly syncs (prices 22:30,
+    fundamentals 23:00, analysts 23:15, calendar 23:30, statements 00:00)."""
+    registry = build_registry()
+    spec = registry.get("scoring_run")
+    assert spec is not None
+    minute, hour, *_ = spec.cron.split()
+    assert (int(hour), int(minute)) > (0, 0)  # after the 00:00 statements sync
+    assert int(hour) < 6  # and before the 06:00 Monday universe refresh
+
+
+def test_price_chain_falls_back_to_yahoo_chart() -> None:
+    """Prices are never single-sourced (docs/data-sources.md): yfinance → chart API."""
+    from app.jobs import _price_chain
+
+    names = [provider.name for provider in _price_chain()._providers]
+    assert names == ["yfinance", "yahoo_chart"]
+
+
+def test_derived_fundamentals_scheduled_between_price_sync_and_scoring() -> None:
+    """Derived ratios need the evening close (22:30) and must land before scoring."""
+    registry = build_registry()
+    spec = registry.get("derived_fundamentals")
+    assert spec is not None
+    minute, hour, *_ = spec.cron.split()
+    assert (22, 30) < (int(hour), int(minute)) <= (23, 59)
+
+
+def test_sentiment_scoring_registered_after_hourly_news_sync() -> None:
+    """New headlines (hourly at :00) are scored shortly after they are ingested."""
+    registry = build_registry()
+    spec = registry.get("sentiment_scoring")
+    assert spec is not None
+    minute, hour, *_ = spec.cron.split()
+    assert hour == "*"
+    assert 0 < int(minute) < 60
+
+
+def test_news_chain_falls_back_to_yahoo_news_without_finnhub_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """News is never single-sourced: Yahoo search/RSS comes before the yfinance library."""
+    from app.jobs import _news_chain
+
+    monkeypatch.delenv("FINNHUB_API_KEY", raising=False)
+    names = [provider.name for provider in _news_chain()._providers]
+    assert names == ["yahoo_news", "yfinance"]

@@ -1,0 +1,45 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "currency": "USD",
+          "symbol": "NVDA",
+          "exchangeName": "NMS",
+          "fullExchangeName": "NasdaqGS",
+          "instrumentType": "EQUITY",
+          "firstTradeDate": 917015400,
+          "regularMarketTime": 1797454800,
+          "hasPrePostMarketData": true,
+          "gmtoffset": -18000,
+          "timezone": "EST",
+          "exchangeTimezoneName": "America/New_York",
+          "regularMarketPrice": 182.41,
+          "chartPreviousClose": 133.57,
+          "priceHint": 2,
+          "dataGranularity": "1d",
+          "range": "1y",
+          "validRanges": ["1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "max"]
+        },
+        "timestamp": [1797435000, 1797521400, 1797607800],
+        "indicators": {
+          "quote": [
+            {
+              "open": [180.10000610351562, 181.5, null],
+              "high": [183.0, 184.25, null],
+              "low": [179.5, 180.75, null],
+              "close": [182.41000366210938, 183.9199981689453, null],
+              "volume": [151234500, 139876200, null]
+            }
+          ],
+          "adjclose": [
+            {
+              "adjclose": [182.3999938964844, 183.9199981689453, null]
+            }
+          ]
+        }
+      }
+    ],
+    "error": null
+  }
+}

@@ -12,9 +12,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { OnboardingCallout } from "./OnboardingCallout";
 import { HelpPage } from "../../pages/HelpPage";
 import { NewsPanel } from "../news/NewsPanel";
+import { HELP } from "../../content/help";
 
 function renderWithClient(ui: ReactElement): void {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 
@@ -45,14 +48,20 @@ describe("HelpPage", () => {
   it("renders plain-language sections for the main features", () => {
     renderWithClient(<HelpPage />);
     // Section headings (unique by role).
-    const headings = screen.getAllByRole("heading").map((h) => h.textContent ?? "");
+    const headings = screen
+      .getAllByRole("heading")
+      .map((h) => h.textContent ?? "");
     expect(headings).toContain("Portfolio Builder");
     expect(headings).toContain("Compare");
     expect(headings).toContain("How the scoring works");
     expect(headings).toContain("Getting started in five steps");
     expect(headings).toContain("Watchlist and portfolio candidates");
+    // The company-page guide covers the financial statements section.
+    expect(screen.getByText(HELP.financials)).toBeInTheDocument();
     // The not-advice caveat appears in the docs too.
-    expect(screen.getAllByText(/not financial advice|not advice/i).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/not financial advice|not advice/i).length,
+    ).toBeGreaterThan(0);
   });
 });
 
@@ -64,19 +73,25 @@ describe("NewsPanel help affordance", () => {
         const url = String(input);
         if (url.includes("/sentiment-series")) {
           return Promise.resolve(
-            new Response(JSON.stringify({ ticker: "AAPL", points: [] }), { status: 200 }),
+            new Response(JSON.stringify({ ticker: "AAPL", points: [] }), {
+              status: 200,
+            }),
           );
         }
         if (url.includes("/news")) {
           return Promise.resolve(
-            new Response(JSON.stringify({ ticker: "AAPL", items: [] }), { status: 200 }),
+            new Response(JSON.stringify({ ticker: "AAPL", items: [] }), {
+              status: 200,
+            }),
           );
         }
         return Promise.resolve(new Response("{}", { status: 404 }));
       }),
     );
     renderWithClient(<NewsPanel ticker="AAPL" />);
-    const helpButton = await screen.findByRole("button", { name: /how to read/i });
+    const helpButton = await screen.findByRole("button", {
+      name: /how to read/i,
+    });
     fireEvent.click(helpButton);
     expect(screen.getAllByText(/finbert/i).length).toBeGreaterThan(0);
   });

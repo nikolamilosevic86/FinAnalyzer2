@@ -8,11 +8,15 @@ from typing import Any
 
 import httpx
 import pytest
-from app.ingestion.base import NoDataError
+from app.ingestion.base import NoDataError, ProviderError
 from app.ingestion.edgar import EdgarProvider
 
 sys.path.insert(0, str(Path(__file__).parent / "fixtures" / "edgar"))
-from company_tickers import COMPANY_FACTS, COMPANY_TICKERS  # noqa: E402
+from company_tickers import (  # noqa: E402
+    COMPANY_FACTS,
+    COMPANY_TICKERS,
+    COMPANY_TICKERS_EXCHANGE,
+)
 
 
 def _transport(handler: Any) -> httpx.AsyncClient:
@@ -20,12 +24,14 @@ def _transport(handler: Any) -> httpx.AsyncClient:
 
 
 async def test_company_tickers_parses_cik_and_currency() -> None:
-    """Universe parsing maps EDGAR records to company rows with CIK + USD."""
+    """Universe parsing maps the exchange file to rows with CIK, USD, exchange."""
     seen_headers: dict[str, str] = {}
+    seen_paths: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen_headers.update(dict(request.headers))
-        return httpx.Response(200, json=COMPANY_TICKERS)
+        seen_paths.append(request.url.path)
+        return httpx.Response(200, json=COMPANY_TICKERS_EXCHANGE)
 
     provider = EdgarProvider(client=_transport(handler))
     # The declared User-Agent is a client default (SEC fair-access policy).
@@ -33,31 +39,208 @@ async def test_company_tickers_parses_cik_and_currency() -> None:
 
     universe = await provider.get_universe()
 
-    assert len(universe) == 3
+    assert seen_paths == ["/files/company_tickers_exchange.json"]
     nvda = next(row for row in universe if row["ticker"] == "NVDA")
     assert nvda["cik"] == "0001045810"
-    assert nvda["name"] == "NVIDIA Corp"
+    assert nvda["name"] == "NVIDIA CORP"
     assert nvda["currency"] == "USD"
+    assert nvda["exchange"] == "Nasdaq"
 
 
-async def test_companyfacts_parses_statements_with_filed_at() -> None:
-    """XBRL facts map to statement rows carrying filed_at (point-in-time)."""
+async def test_universe_excludes_otc_and_unlisted_exchanges() -> None:
+    """Only listed exchanges (Nasdaq/NYSE/AMEX/CBOE) pass the US screen."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if "companyfacts" in str(request.url):
-            return httpx.Response(200, json=COMPANY_FACTS)
-        return httpx.Response(200, json=COMPANY_TICKERS)
+        return httpx.Response(200, json=COMPANY_TICKERS_EXCHANGE)
 
     provider = EdgarProvider(client=_transport(handler))
+    universe = await provider.get_universe()
+
+    tickers = {row["ticker"] for row in universe}
+    assert tickers == {"NVDA", "MSFT", "AAPL", "BRK-B", "CBOE", "EXAM"}
+    assert "EXOTC" not in tickers  # OTC excluded
+    assert "EXNUL" not in tickers  # no exchange excluded
+
+
+def _facts_handler(facts: dict[str, Any], calls: list[str] | None = None) -> Any:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if calls is not None:
+            calls.append(request.url.path)
+        if "companyfacts" in str(request.url):
+            return httpx.Response(200, json=facts)
+        return httpx.Response(200, json=COMPANY_TICKERS)
+
+    return handler
+
+
+def _row(rows: list[dict[str, Any]], period: str, stmt_type: str) -> dict[str, Any]:
+    return next(r for r in rows if r["period"] == period and r["stmt_type"] == stmt_type)
+
+
+async def test_companyfacts_aggregates_annual_rows_per_period_and_type() -> None:
+    """Facts aggregate into one row per (period, stmt_type) with a values map.
+
+    Replaces the former per-observation shape, which lacked ``period`` and
+    ``stmt_type`` and so failed sync validation (regression).
+    """
+    provider = EdgarProvider(client=_transport(_facts_handler(COMPANY_FACTS)))
     statements = await provider.get_statements("NVDA")
 
-    revenues = [s for s in statements if s["concept"] == "Revenues"]
-    assert len(revenues) == 2
-    first = revenues[0]
-    assert first["period_end"] == "2024-04-28"
-    assert first["value"] == 26044000000
-    assert first["filed_at"] == "2024-05-22"
-    assert first["form"] == "10-Q"
+    income = _row(statements, "FY2024", "income")
+    assert income["ticker"] == "NVDA"
+    assert income["period_end"] == "2024-01-28"
+    assert income["values"] == {"Revenues": 60922000000, "NetIncomeLoss": 29760000000}
+    assert income["filed_at"] == "2024-02-21"
+    assert income["form"] == "10-K"
+    assert income["fp"] == "FY"
+    balance = _row(statements, "FY2024", "balance")
+    assert balance["values"] == {
+        "Assets": 65728000000,
+        "CommonStockSharesOutstanding": 2464000000,
+    }
+    cashflow = _row(statements, "FY2024", "cashflow")
+    assert cashflow["values"] == {"NetCashProvidedByUsedInOperatingActivities": 28090000000}
+    assert all(
+        "AccountsPayableCurrent" not in row["values"] for row in statements
+    )  # unmapped concept ignored
+
+
+async def test_companyfacts_groups_by_period_end_year_keeping_latest_filing() -> None:
+    """Prior-year comparatives land in their own period; latest filing wins."""
+    provider = EdgarProvider(client=_transport(_facts_handler(COMPANY_FACTS)))
+    statements = await provider.get_statements("NVDA")
+
+    fy2023 = _row(statements, "FY2023", "income")
+    assert fy2023["period_end"] == "2023-01-29"
+    # Restated value from the 2024-02-21 10-K beats the 2023-02-24 original.
+    assert fy2023["values"]["Revenues"] == 26970000000
+    assert fy2023["values"]["NetIncomeLoss"] == 4368000000
+    assert fy2023["filed_at"] == "2024-02-21"
+
+
+async def test_companyfacts_excludes_quarterly_and_partial_year_durations() -> None:
+    """10-Q observations and sub-annual 10-K durations are not annual values."""
+    provider = EdgarProvider(client=_transport(_facts_handler(COMPANY_FACTS)))
+    statements = await provider.get_statements("NVDA")
+
+    assert {row["period"] for row in statements} == {"FY2024", "FY2023"}
+    revenues = {row["values"].get("Revenues") for row in statements}
+    assert 22103000000 not in revenues  # Q4 span inside the 10-K
+    assert 26044000000 not in revenues  # 10-Q
+
+
+def _annual_obs(year: int, val: int, *, instant: bool = False) -> dict[str, Any]:
+    obs: dict[str, Any] = {
+        "end": f"{year}-12-31",
+        "val": val,
+        "fy": year,
+        "fp": "FY",
+        "form": "10-K",
+        "filed": f"{year + 1}-02-15",
+    }
+    if not instant:
+        obs["start"] = f"{year}-01-01"
+    return obs
+
+
+async def test_companyfacts_revenue_from_contract_exposed_as_revenues() -> None:
+    """ASC 606 revenue is exposed as ``Revenues`` when Revenues is absent."""
+    facts = {
+        "facts": {
+            "us-gaap": {
+                "RevenueFromContractWithCustomerExcludingAssessedTax": {
+                    "units": {"USD": [_annual_obs(2024, 500)]}
+                },
+                "GrossProfit": {"units": {"USD": [_annual_obs(2024, 200)]}},
+            }
+        }
+    }
+    provider = EdgarProvider(client=_transport(_facts_handler(facts)))
+    statements = await provider.get_statements("NVDA")
+
+    income = _row(statements, "FY2024", "income")
+    assert income["values"]["Revenues"] == 500
+    assert income["values"]["GrossProfit"] == 200
+
+
+async def test_companyfacts_maps_f_score_balance_concepts() -> None:
+    """Concepts the F-Score reads (current assets/liabilities, LT debt) are kept."""
+    facts = {
+        "facts": {
+            "us-gaap": {
+                "AssetsCurrent": {"units": {"USD": [_annual_obs(2024, 80, instant=True)]}},
+                "LiabilitiesCurrent": {"units": {"USD": [_annual_obs(2024, 40, instant=True)]}},
+                "LongTermDebtNoncurrent": {"units": {"USD": [_annual_obs(2024, 50, instant=True)]}},
+            }
+        }
+    }
+    provider = EdgarProvider(client=_transport(_facts_handler(facts)))
+    statements = await provider.get_statements("NVDA")
+
+    assert _row(statements, "FY2024", "balance")["values"] == {
+        "AssetsCurrent": 80,
+        "LiabilitiesCurrent": 40,
+        "LongTermDebtNoncurrent": 50,
+    }
+
+
+async def test_companyfacts_maps_eps_and_retained_earnings() -> None:
+    """Diluted EPS (``USD/shares`` unit) and retained earnings are aggregated.
+
+    Retained earnings feed the Altman Z-score; EPS is read from a non-USD
+    unit key, so aggregation must not assume ``units["USD"]``.
+    """
+    provider = EdgarProvider(client=_transport(_facts_handler(COMPANY_FACTS)))
+    statements = await provider.get_statements("NVDA")
+
+    assert _row(statements, "FY2023", "income")["values"]["EarningsPerShareDiluted"] == 1.74
+    balance = _row(statements, "FY2023", "balance")
+    assert balance["values"]["RetainedEarningsAccumulatedDeficit"] == 10171000000
+
+
+async def test_companyfacts_returns_five_most_recent_fiscal_years() -> None:
+    """Only the five most recent fiscal years are returned."""
+    facts = {
+        "facts": {
+            "us-gaap": {
+                "Revenues": {
+                    "units": {"USD": [_annual_obs(year, year) for year in range(2015, 2025)]}
+                }
+            }
+        }
+    }
+    provider = EdgarProvider(client=_transport(_facts_handler(facts)))
+    statements = await provider.get_statements("NVDA")
+
+    assert {row["period"] for row in statements} == {
+        "FY2020",
+        "FY2021",
+        "FY2022",
+        "FY2023",
+        "FY2024",
+    }
+
+
+async def test_ticker_map_cached_across_statement_calls() -> None:
+    """The ticker→CIK file is downloaded once per provider, not per ticker."""
+    calls: list[str] = []
+    provider = EdgarProvider(client=_transport(_facts_handler(COMPANY_FACTS, calls)))
+
+    await provider.get_statements("NVDA")
+    await provider.get_statements("MSFT")
+
+    assert calls.count("/files/company_tickers.json") == 1
+
+
+async def test_transport_error_raises_provider_error() -> None:
+    """Network/TLS failures map to ProviderError (error-as-data contract)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    provider = EdgarProvider(client=_transport(handler))
+    with pytest.raises(ProviderError, match="edgar"):
+        await provider.get_universe()
 
 
 async def test_missing_ticker_raises_no_data() -> None:
@@ -81,7 +264,23 @@ async def test_http_error_raises_provider_error() -> None:
         return httpx.Response(503, text="service unavailable")
 
     provider = EdgarProvider(client=_transport(handler))
-    from app.ingestion.base import ProviderError
-
     with pytest.raises(ProviderError, match="503"):
         await provider.get_universe()
+
+
+async def test_companyfacts_requested_from_data_sec_gov_host() -> None:
+    """XBRL APIs live on data.sec.gov (www.sec.gov answers 404 for them)."""
+    hosts: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts[request.url.path] = request.url.host
+        if "companyfacts" in request.url.path:
+            return httpx.Response(200, json=COMPANY_FACTS)
+        return httpx.Response(200, json=COMPANY_TICKERS)
+
+    provider = EdgarProvider(client=_transport(handler))
+    await provider.get_statements("NVDA")
+
+    facts_path = next(path for path in hosts if "companyfacts" in path)
+    assert hosts[facts_path] == "data.sec.gov"
+    assert hosts["/files/company_tickers.json"] == "www.sec.gov"

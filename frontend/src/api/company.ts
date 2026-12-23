@@ -229,3 +229,36 @@ export interface CompareResponse {
   tickers: string[];
   rows: CompareRow[];
 }
+
+/** One annual statement period (GET /company/{ticker}/financials). */
+export interface FinancialPeriod {
+  /** Fiscal-year label, e.g. "FY2026". */
+  period: string;
+  period_end: string;
+  filed_at: string | null;
+  revenue: number | null;
+  gross_profit: number | null;
+  operating_income: number | null;
+  net_income: number | null;
+  eps_diluted: number | null;
+  operating_cash_flow: number | null;
+  total_assets: number | null;
+  total_liabilities: number | null;
+  stockholders_equity: number | null;
+  shares_outstanding: number | null;
+  /** Decimal fractions of revenue (0.488 = 48.8%). */
+  gross_margin: number | null;
+  operating_margin: number | null;
+  net_margin: number | null;
+  /** Net income ÷ stockholders' equity, decimal fraction. */
+  roe: number | null;
+}
+
+/** Response envelope of GET /company/{ticker}/financials (newest-first). */
+export interface FinancialsResponse {
+  ticker: string;
+  currency: string;
+  source: string;
+  periods: FinancialPeriod[];
+  reason: string | null;
+}

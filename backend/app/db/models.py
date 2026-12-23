@@ -294,6 +294,10 @@ class CompositeScore(Base):
     grade: Mapped[str] = mapped_column(String(2))
     rank: Mapped[int] = mapped_column(Integer)
     computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Display risk metrics frozen with the run (design §4.2): annualized 1y
+    # volatility and dividend yield, both decimal fractions; NULL = N/A.
+    annualized_vol: Mapped[Decimal | None] = mapped_column(Numeric(8, 4), nullable=True)
+    dividend_yield: Mapped[Decimal | None] = mapped_column(Numeric(8, 6), nullable=True)
 
 
 class Portfolio(Base):

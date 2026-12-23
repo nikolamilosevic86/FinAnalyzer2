@@ -77,12 +77,46 @@ function Logo() {
   );
 }
 
+const COMPANY_PARAM = "company";
+const TICKER_PATTERN = /^[A-Z0-9.-]{1,20}$/i;
+
+/**
+ * Read the `?company=` deep link from the current URL.
+ *
+ * Returns:
+ *   The upper-cased ticker when it matches the ticker allowlist pattern,
+ *   otherwise null — raw query values are never used anywhere else.
+ */
+function readCompanyFromUrl(): string | null {
+  const raw = new URLSearchParams(window.location.search).get(COMPANY_PARAM);
+  return raw !== null && TICKER_PATTERN.test(raw) ? raw.toUpperCase() : null;
+}
+
+/**
+ * Push a history entry with `?company=` set (or removed), preserving all
+ * other query params. No-op when the URL already matches.
+ */
+function writeCompanyToUrl(ticker: string | null): void {
+  const params = new URLSearchParams(window.location.search);
+  if ((params.get(COMPANY_PARAM) ?? null) === ticker) return;
+  if (ticker === null) {
+    params.delete(COMPANY_PARAM);
+  } else {
+    params.set(COMPANY_PARAM, ticker);
+  }
+  const query = params.toString();
+  const url = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+  window.history.pushState(null, "", url);
+}
+
 /**
  * The application shell.
  */
 export default function App() {
   const [active, setActive] = useState<NavItem>("Dashboard");
-  const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
+  const [selectedTicker, setSelectedTicker] = useState<string | null>(() =>
+    readCompanyFromUrl(),
+  );
   const [watchlistTickers, setWatchlistTickers] = useState<string[]>(() =>
     loadWatchlist(),
   );
@@ -91,9 +125,20 @@ export default function App() {
   // Keep the watchlist view in sync when the user toggles on a company page.
   const openCompany = (ticker: string): void => {
     setSelectedTicker(ticker);
+    writeCompanyToUrl(ticker);
     setWatchlistTickers(loadWatchlist());
     window.scrollTo?.({ top: 0, behavior: "smooth" });
   };
+  const closeCompany = (): void => {
+    setSelectedTicker(null);
+    writeCompanyToUrl(null);
+  };
+  // Browser back/forward: the URL is the source of truth for the open company.
+  useEffect(() => {
+    const onPopState = (): void => setSelectedTicker(readCompanyFromUrl());
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
   // Re-read localStorage whenever the watchlist view is shown: toggles on
   // the company page write directly to storage, so the list must refresh
   // on view entry, not only when a company is opened.
@@ -116,7 +161,7 @@ export default function App() {
               className="shrink-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
               onClick={() => {
                 setActive("Dashboard");
-                setSelectedTicker(null);
+                closeCompany();
               }}
               aria-label="FinAnalyzer home"
             >
@@ -135,7 +180,7 @@ export default function App() {
                       setActive(item);
                       // Nav clicks must escape an open company page — otherwise
                       // the selected ticker keeps the company view pinned.
-                      setSelectedTicker(null);
+                      closeCompany();
                     }}
                     {...(active === item
                       ? { "aria-current": "page" as const }
@@ -169,7 +214,7 @@ export default function App() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    onPress={() => setSelectedTicker(null)}
+                    onPress={closeCompany}
                     className="text-muted -ml-2"
                   >
                     <ArrowLeft className="size-4" />

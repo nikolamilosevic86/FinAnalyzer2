@@ -72,9 +72,10 @@ The backend runs these jobs internally (APScheduler + Postgres-backed queue):
 | Price sync | Daily post-close | OHLCV for all tickers + derived indicators |
 | Fundamentals sync | Daily, chunked | yfinance snapshots + EDGAR bulk statements |
 | News sync | Hourly (US) / 4-hourly (EU) | Finnhub / yfinance news, dedup, enqueue scoring |
-| Sentiment scoring | Continuous worker | FinBERT + ABSA on new items |
+| Derived fundamentals | Weekdays 23:20 | P/E, P/B, P/S, market cap, EPS TTM, book value, dividend yield from EDGAR statements + Yahoo chart prices/dividends (`source="derived"`; never overwrites a yfinance snapshot) |
+| Sentiment scoring | Hourly at :10 | FinBERT (+ ABSA when `ABSA_ENABLED`) on unscored news, ≤ 500 items/run; needs the `nlp` extra (`pip install -e ".[nlp]"`, or build the image with `--build-arg INSTALL_NLP=true`) |
 | Analyst & executives sync | Daily/weekly | Ratings, targets, insiders, officers |
-| Scoring run | Daily after data syncs | All pillar scores + composite, publish run |
+| Scoring run | Daily 02:30 (after the nightly syncs) | All six pillars from stored inputs + composite, risk metrics and Graham valuations; publish run (`app/scoring/job.py`) |
 | Narrative generation | On-demand + nightly top 100 | Rule-based narratives (+ optional NIM batch) |
 | Canary probes | Every 15 min | One lightweight request per provider/domain; opens circuit breakers on repeated failures |
 
@@ -86,7 +87,7 @@ All jobs are idempotent (upsert-based) and safe to re-run. Full job descriptions
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /admin/refresh?scope=prices\|fundamentals\|news\|scores` | Trigger a job manually |
+| `POST /admin/refresh?scope=universe\|prices\|fundamentals\|news\|analysts\|statements\|scoring\|derived\|sentiment` | Start the scope's job in the background (202; audited in `refresh_log`) |
 | `GET /admin/health` | Provider health, job status, freshness |
 | `GET /admin/providers` | Per-provider/domain status, contract-test results, circuit-breaker state |
 | `POST /admin/providers/{name}/test` | Run the contract test for one provider |
@@ -139,7 +140,7 @@ CI runs all of this on every push: backend (ruff, mypy strict, pytest with ≥ 7
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Ranking rows show `N/A` scores | Scoring run hasn't published yet, or > 3 pillars missing | Check `GET /admin/health`; trigger `POST /admin/refresh?scope=scores` |
+| Ranking rows show `N/A` scores | Scoring run hasn't published yet, or > 3 pillars missing | Check `GET /admin/health`; trigger `POST /admin/refresh?scope=scoring` |
 | Graham intrinsic value N/A | `FRED_API_KEY` missing | Add the key, restart the api + worker containers |
 | No news for European tickers | Expected without Finnhub (EU routes via yfinance) | Verify worker logs; news sync for EU runs 4-hourly |
 | Provider outage banner | Circuit breaker open after repeated failures | Check `GET /admin/providers`; the chain falls back automatically; `[Retry]` re-fetches |
@@ -150,3 +151,12 @@ CI runs all of this on every push: backend (ruff, mypy strict, pytest with ≥ 7
 - [Architecture](architecture.md) — what each container runs
 - [Data sources](data-sources.md) — provider limits, licensing, job details
 - [API reference](api.md) — endpoint details
+
+### Corporate TLS-inspecting proxies
+
+Behind a TLS-inspecting proxy (e.g. Netskope/Zscaler) provider calls fail with `CERTIFICATE_VERIFY_FAILED`. Point Python at a CA bundle that includes the proxy root (never disable verification):
+
+```bash
+cat "$(backend/.venv/bin/python -c 'import certifi; print(certifi.where())')" /path/to/proxy-root-ca.pem > ~/ca-bundle.pem
+export SSL_CERT_FILE=~/ca-bundle.pem REQUESTS_CA_BUNDLE=~/ca-bundle.pem CURL_CA_BUNDLE=~/ca-bundle.pem
+```

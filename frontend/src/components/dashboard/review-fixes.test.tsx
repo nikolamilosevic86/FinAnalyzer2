@@ -6,6 +6,7 @@
  * cross-field validation.
  */
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +15,9 @@ import { defaultParams, validateParams } from "../../lib/portfolioWizard";
 import type { RankingResponse } from "../../api/types";
 
 function renderWithClient(ui: ReactElement): void {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 
@@ -55,7 +58,9 @@ describe("DashboardPage empty-filter handling", () => {
       vi.fn((input: RequestInfo | URL) => {
         const url = String(input);
         if (url.includes("/ranking")) {
-          return Promise.resolve(new Response(JSON.stringify(RANKING), { status: 200 }));
+          return Promise.resolve(
+            new Response(JSON.stringify(RANKING), { status: 200 }),
+          );
         }
         return Promise.resolve(new Response("{}", { status: 404 }));
       }),
@@ -70,7 +75,9 @@ describe("DashboardPage empty-filter handling", () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/ranking")) {
-        return Promise.resolve(new Response(JSON.stringify(RANKING), { status: 200 }));
+        return Promise.resolve(
+          new Response(JSON.stringify(RANKING), { status: 200 }),
+        );
       }
       return Promise.resolve(new Response("{}", { status: 404 }));
     });
@@ -100,13 +107,74 @@ describe("DashboardPage empty-filter handling", () => {
   });
 });
 
+describe("DashboardPage empty ranking vs search miss", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubRanking(body: RankingResponse): void {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(new Response(JSON.stringify(body), { status: 200 })),
+      ),
+    );
+  }
+
+  it("explains that no scoring run is published when the API returns zero rows", async () => {
+    stubRanking({ ...RANKING, run_id: "", total: 0, rows: [] });
+    renderWithClient(<DashboardPage onOpenCompany={() => undefined} />);
+    await waitFor(() => {
+      expect(
+        screen.getByText(/no scoring run has been published yet/i),
+      ).toBeTruthy();
+    });
+    expect(screen.getByText(/admin\/refresh\?scope=scoring/)).toBeTruthy();
+    expect(screen.queryByText(/no companies match/i)).toBeNull();
+  });
+
+  it("does not claim a missing scoring run when a published run has no rows for the filter", async () => {
+    stubRanking({ ...RANKING, total: 0, rows: [] });
+    renderWithClient(<DashboardPage onOpenCompany={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByText(/no companies on this page/i)).toBeTruthy();
+    });
+    expect(
+      screen.queryByText(/no scoring run has been published yet/i),
+    ).toBeNull();
+  });
+
+  it("shows the search-miss message only for a non-empty query on a populated page", async () => {
+    stubRanking(RANKING);
+    renderWithClient(<DashboardPage onOpenCompany={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByText("AAPL")).toBeTruthy();
+    });
+    await userEvent.type(
+      screen.getByRole("searchbox", { name: /filter companies/i }),
+      "zzz",
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByText(/no companies match “zzz” on this page/i),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.queryByText(/no scoring run has been published yet/i),
+    ).toBeNull();
+  });
+});
+
 describe("portfolioWizard cross-field validation", () => {
   it("rejects min_weight above max_weight", () => {
     // 20 names make the reachability rule pass (0.25 × 20 ≥ 1), so the
     // only error is the min>max cross-field violation.
-    const errors = validateParams(
-      { ...defaultParams(), nAssets: 20, minWeight: 0.06, maxWeight: 0.05 },
-    );
+    const errors = validateParams({
+      ...defaultParams(),
+      nAssets: 20,
+      minWeight: 0.06,
+      maxWeight: 0.05,
+    });
     expect(errors.minWeight).toContain("cannot exceed");
   });
 
@@ -116,6 +184,8 @@ describe("portfolioWizard cross-field validation", () => {
   });
 
   it("accepts valid cross-field combinations", () => {
-    expect(validateParams({ ...defaultParams(), minWeight: 0.02, maxWeight: 0.25 })).toEqual({});
+    expect(
+      validateParams({ ...defaultParams(), minWeight: 0.02, maxWeight: 0.25 }),
+    ).toEqual({});
   });
 });

@@ -268,7 +268,6 @@ export function PortfolioPage() {
                 type="submit"
                 variant="primary"
                 isPending={optimize.isPending}
-                onPress={runOptimize}
                 className="min-w-36"
               >
                 <Rocket className="size-4" />

@@ -150,12 +150,7 @@ export function ComparePage({ initialTickers = [] }: ComparePageProps) {
               aria-invalid={tooMany || tooFew || undefined}
             />
           </div>
-          <Button
-            type="submit"
-            variant="primary"
-            onPress={submit}
-            className="sm:w-36"
-          >
+          <Button type="submit" variant="primary" className="sm:w-36">
             <ScalesBalanced className="size-4" />
             Compare
           </Button>

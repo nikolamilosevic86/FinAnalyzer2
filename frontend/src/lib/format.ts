@@ -40,3 +40,26 @@ export function formatSigned(value: number): string {
   const fixed = value.toFixed(1);
   return value > 0 ? `+${fixed}` : fixed;
 }
+
+/**
+ * Format a date-only ISO string ("YYYY-MM-DD") as that calendar day.
+ *
+ * `new Date("YYYY-MM-DD")` parses as UTC midnight, so formatting it in the
+ * viewer's local zone shows the previous day west of UTC. Formatting in
+ * UTC keeps the label on the intended trading/publication day.
+ *
+ * Args:
+ *   iso: Date-only ISO string (a full ISO timestamp is also accepted).
+ *   options: Intl date options (e.g. `{ dateStyle: "medium" }`).
+ *
+ * Returns:
+ *   The en-US formatted date, or the input unchanged when unparseable.
+ */
+export function formatIsoDate(
+  iso: string,
+  options: Intl.DateTimeFormatOptions,
+): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleDateString("en-US", { ...options, timeZone: "UTC" });
+}

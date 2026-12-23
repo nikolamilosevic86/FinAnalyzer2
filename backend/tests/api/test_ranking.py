@@ -218,3 +218,67 @@ def test_ranking_includes_rank_change(client: TestClient, db_session: AsyncSessi
     assert changes["CCC"] == 2  # rank 3 → 1
     assert changes["AAA"] == -2  # rank 1 → 3
     assert changes["BBB"] == 0  # rank 2 → 2
+
+
+def test_ranking_universe_filters_use_index_flags(
+    client: TestClient, db_session: AsyncSession
+) -> None:
+    """universe=sp500 keeps only S&P 500 members; europe uses the index flags."""
+    import asyncio
+
+    async def seed() -> None:
+        db_session.add_all(
+            [
+                Company(ticker="AAPL", name="Apple", currency="USD", is_sp500=True),
+                Company(ticker="SMALL", name="Small Cap", currency="USD", is_sp500=False),
+                Company(ticker="SAP", name="SAP SE", currency="EUR", is_dax=True),
+            ]
+        )
+        await db_session.commit()
+        await run_scoring(
+            db_session,
+            {
+                ticker: {"value": 50.0, "quality": 50.0, "graham": 50.0}
+                for ticker in ("AAPL", "SMALL", "SAP")
+            },
+        )
+
+    asyncio.run(seed())
+
+    sp500 = client.get("/api/v1/ranking", params={"universe": "sp500"}).json()
+    assert {row["ticker"] for row in sp500["rows"]} == {"AAPL"}
+    europe = client.get("/api/v1/ranking", params={"universe": "europe"}).json()
+    assert {row["ticker"] for row in europe["rows"]} == {"SAP"}  # no "." in ticker needed
+    everything = client.get("/api/v1/ranking", params={"universe": "all"}).json()
+    assert everything["total"] == 3
+
+
+def test_ranking_rows_expose_risk_band_and_dividend_yield(
+    client: TestClient, db_session: AsyncSession
+) -> None:
+    """Risk band / volatility / dividend yield come from the run; unknown → null."""
+    import asyncio
+
+    async def seed() -> None:
+        db_session.add_all(
+            [
+                Company(ticker="VOL", name="Volatile", currency="USD"),
+                Company(ticker="UNK", name="Unknown", currency="USD"),
+            ]
+        )
+        await db_session.commit()
+        await run_scoring(
+            db_session,
+            {t: {"value": 50.0, "quality": 50.0, "graham": 50.0} for t in ("VOL", "UNK")},
+            metrics={"VOL": {"annualized_vol": 0.42, "dividend_yield": 0.012}},
+        )
+
+    asyncio.run(seed())
+
+    rows = {row["ticker"]: row for row in client.get("/api/v1/ranking").json()["rows"]}
+    assert rows["VOL"]["risk_band"] == "High"
+    assert rows["VOL"]["annualized_vol"] == 0.42
+    assert rows["VOL"]["dividend_yield"] == 0.012
+    assert rows["UNK"]["risk_band"] is None
+    assert rows["UNK"]["annualized_vol"] is None
+    assert rows["UNK"]["dividend_yield"] is None

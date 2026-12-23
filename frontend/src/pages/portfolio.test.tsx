@@ -14,7 +14,9 @@ import { PortfolioPage } from "./PortfolioPage";
 import type { OptimizeResponse } from "../api/portfolio";
 
 function renderWithClient(ui: ReactElement): void {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 
@@ -22,11 +24,34 @@ const OPTIMIZE_OK: OptimizeResponse = {
   portfolio_id: "pf-test1234",
   status: "ok",
   weights: { T01: 0.4, T02: 0.35, T03: 0.25 },
-  metrics: { exp_return: 0.0821, exp_vol: 0.1432, sharpe: 0.5733, effective_n: 2.87 },
+  metrics: {
+    exp_return: 0.0821,
+    exp_vol: 0.1432,
+    sharpe: 0.5733,
+    effective_n: 2.87,
+  },
   frontier: [
-    { kind: "min_vol", exp_return: 0.06, exp_vol: 0.12, sharpe: 0.5, weights: { T01: 0.5, T02: 0.3, T03: 0.2 } },
-    { kind: "max_sharpe", exp_return: 0.0821, exp_vol: 0.1432, sharpe: 0.5733, weights: { T01: 0.4, T02: 0.35, T03: 0.25 } },
-    { kind: "user", exp_return: 0.0821, exp_vol: 0.1432, sharpe: 0.5733, weights: { T01: 0.4, T02: 0.35, T03: 0.25 } },
+    {
+      kind: "min_vol",
+      exp_return: 0.06,
+      exp_vol: 0.12,
+      sharpe: 0.5,
+      weights: { T01: 0.5, T02: 0.3, T03: 0.2 },
+    },
+    {
+      kind: "max_sharpe",
+      exp_return: 0.0821,
+      exp_vol: 0.1432,
+      sharpe: 0.5733,
+      weights: { T01: 0.4, T02: 0.35, T03: 0.25 },
+    },
+    {
+      kind: "user",
+      exp_return: 0.0821,
+      exp_vol: 0.1432,
+      sharpe: 0.5733,
+      weights: { T01: 0.4, T02: 0.35, T03: 0.25 },
+    },
   ],
   explanation:
     "The optimizer selected 3 names from the scored pool. Largest positions: T01 40.0%, T02 35.0%, T03 25.0%. Model estimates, not advice.",
@@ -34,9 +59,24 @@ const OPTIMIZE_OK: OptimizeResponse = {
   dropped: [],
   fx_rates_used: { EURUSD: 1.08 },
   holdings: [
-    { ticker: "T01", weight: 0.4, sector: "Technology", risk_contribution: 0.55 },
-    { ticker: "T02", weight: 0.35, sector: "Healthcare", risk_contribution: 0.3 },
-    { ticker: "T03", weight: 0.25, sector: "Technology", risk_contribution: 0.15 },
+    {
+      ticker: "T01",
+      weight: 0.4,
+      sector: "Technology",
+      risk_contribution: 0.55,
+    },
+    {
+      ticker: "T02",
+      weight: 0.35,
+      sector: "Healthcare",
+      risk_contribution: 0.3,
+    },
+    {
+      ticker: "T03",
+      weight: 0.25,
+      sector: "Technology",
+      risk_contribution: 0.15,
+    },
   ],
   correlation: {
     tickers: ["T01", "T02", "T03"],
@@ -48,11 +88,16 @@ const OPTIMIZE_OK: OptimizeResponse = {
   },
 };
 
-function mockOptimizeFetch(response: unknown, status = 200): ReturnType<typeof vi.fn> {
+function mockOptimizeFetch(
+  response: unknown,
+  status = 200,
+): ReturnType<typeof vi.fn> {
   return vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("/portfolio/optimize")) {
-      return Promise.resolve(new Response(JSON.stringify(response), { status }));
+      return Promise.resolve(
+        new Response(JSON.stringify(response), { status }),
+      );
     }
     if (url.includes("/portfolio") && !url.includes("optimize")) {
       // Saved-portfolios landing list (empty).
@@ -91,6 +136,20 @@ describe("PortfolioPage wizard", () => {
     );
   });
 
+  it("sends exactly one optimize request per Optimize click", async () => {
+    const fetchMock = mockOptimizeFetch(OPTIMIZE_OK);
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithClient(<PortfolioPage />);
+    fireEvent.click(screen.getByRole("button", { name: /optimize/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId("allocation-table")).toBeTruthy();
+    });
+    const optimizeCalls = fetchMock.mock.calls.filter(([input]) =>
+      String(input).includes("/portfolio/optimize"),
+    );
+    expect(optimizeCalls).toHaveLength(1);
+  });
+
   it("renders the allocation table with weights, sectors, and risk contributions", async () => {
     renderWithClient(<PortfolioPage />);
     fireEvent.click(screen.getByRole("button", { name: /optimize/i }));
@@ -113,7 +172,9 @@ describe("PortfolioPage wizard", () => {
     });
     expect(screen.getByText(/max_weight: T01 at 40%/i)).toBeTruthy();
     // The not-advice caveat is always visible (may appear in several panels).
-    expect(screen.getAllByText(/model estimates, not advice/i).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/model estimates, not advice/i).length,
+    ).toBeGreaterThan(0);
   });
 
   it("renders the frontier with min_vol / max_sharpe / user markers", async () => {
@@ -127,6 +188,19 @@ describe("PortfolioPage wizard", () => {
     expect(chart.textContent).toContain("Min vol");
     expect(chart.textContent).toContain("Max Sharpe");
     expect(chart.textContent).toContain("Your portfolio");
+  });
+
+  it("draws only the three reference markers, never an interpolated frontier line", async () => {
+    renderWithClient(<PortfolioPage />);
+    fireEvent.click(screen.getByRole("button", { name: /optimize/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId("frontier-chart")).toBeTruthy();
+    });
+    const chart = screen.getByTestId("frontier-chart");
+    await waitFor(() => {
+      expect(chart.querySelectorAll(".recharts-scatter").length).toBe(3);
+    });
+    expect(chart.querySelectorAll(".recharts-line").length).toBe(0);
   });
 
   it("renders the correlation heatmap with tickers and coefficients", async () => {

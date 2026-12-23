@@ -143,11 +143,14 @@ def build_registry() -> JobRegistry:
         bond_yield_sync_job,
         calendar_sync_job,
         canary_probe_job,
+        derived_fundamentals_job,
         fundamentals_sync_job,
         fx_sync_job,
         news_sync_eu_job,
         news_sync_us_job,
         price_sync_job,
+        scoring_run_job,
+        sentiment_scoring_job,
         statements_sync_job,
         universe_refresh_job,
     )
@@ -165,6 +168,12 @@ def build_registry() -> JobRegistry:
         ("fx_sync", fx_sync_job, "45 22 * * 1-5"),
         ("bond_yield_sync", bond_yield_sync_job, "0 7 * * 5"),
         ("canary_probe", canary_probe_job, "*/15 * * * *"),
+        # After prices (22:30) and yfinance fundamentals (23:00); fills the gaps.
+        ("derived_fundamentals", derived_fundamentals_job, "20 23 * * 1-5"),
+        # Shortly after the hourly news sync.
+        ("sentiment_scoring", sentiment_scoring_job, "10 * * * *"),
+        # Job 7: after every nightly sync (statements finish after 00:00).
+        ("scoring_run", scoring_run_job, "30 2 * * *"),
     ):
         registry.register(name, callable_, cron=cron)
     return registry

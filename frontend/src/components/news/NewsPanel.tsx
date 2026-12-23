@@ -41,6 +41,7 @@ import { SectionCard } from "../ui/SectionCard";
 import { Segmented } from "../ui/Segmented";
 import { NewsFeedItem } from "./NewsFeedItem";
 import { formatScore } from "./sentimentDisplay";
+import { formatIsoDate } from "../../lib/format";
 
 interface NewsPanelProps {
   ticker: string;
@@ -216,10 +217,7 @@ export function NewsPanel({ ticker }: NewsPanelProps) {
                       {...AXIS_PROPS}
                       minTickGap={28}
                       tickFormatter={(d: string) =>
-                        new Date(d).toLocaleDateString("en-US", {
-                          month: "short",
-                          day: "numeric",
-                        })
+                        formatIsoDate(d, { month: "short", day: "numeric" })
                       }
                     />
                     <YAxis
@@ -246,9 +244,7 @@ export function NewsPanel({ ticker }: NewsPanelProps) {
                       content={
                         <ChartTooltip
                           labelFormatter={(l) =>
-                            new Date(String(l)).toLocaleDateString("en-US", {
-                              dateStyle: "medium",
-                            })
+                            formatIsoDate(String(l), { dateStyle: "medium" })
                           }
                           valueFormatter={(v, e) =>
                             typeof v === "number" &&

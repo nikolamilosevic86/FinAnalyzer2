@@ -19,6 +19,7 @@ from app.api import (
     ranking_router,
     sentiment_router,
 )
+from app.api.company_financials import router as company_financials_router
 from app.core.config import Settings, get_settings
 from app.core.errors import CorrelationIdMiddleware, install_error_handlers
 from app.core.logging import configure_logging, get_logger
@@ -91,6 +92,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(sentiment_router)
     app.include_router(company_router)
     app.include_router(company_detail_router)
+    app.include_router(company_financials_router)
     app.include_router(company_analysis_router)
     app.include_router(compare_router)
     app.include_router(portfolio_router)

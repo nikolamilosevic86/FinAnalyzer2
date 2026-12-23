@@ -15,6 +15,7 @@ zero-shot NLI without touching callers).
 
 from __future__ import annotations
 
+import os
 import threading
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -43,6 +44,15 @@ ASPECT_TAXONOMY: tuple[str, ...] = (
 # to be reported (below that the aspect attribution is noise).
 ASPECT_THRESHOLD = 0.5
 
+# ABSA runs one NLI pass per aspect (nine per text) on CPU, so it is capped
+# to headline-length input: longer text (summaries/bodies) is truncated.
+ABSA_MAX_TEXT_CHARS = 300
+
+# Environment flag that turns ABSA off entirely (document sentiment still
+# runs; rows store an empty aspect list). Default: enabled.
+ABSA_ENABLED_ENV = "ABSA_ENABLED"
+_FALSY_FLAG_VALUES = frozenset({"0", "false", "no", "off"})
+
 
 class ZeroShotPipeline(Protocol):
     """The zero-shot NLI pipeline protocol (for injection)."""
@@ -59,6 +69,17 @@ class AspectScore:
     aspect: str
     polarity: float  # in [−1, +1]; headline sentiment scaled by relevance
     relevance: float  # the NLI confidence for this aspect
+
+
+def is_absa_enabled() -> bool:
+    """Whether aspect scoring is enabled (env ``ABSA_ENABLED``, default true).
+
+    Returns:
+        ``False`` when ``ABSA_ENABLED`` is ``0``/``false``/``no``/``off``
+        (case-insensitive); ``True`` otherwise, including when unset.
+    """
+    raw = os.environ.get(ABSA_ENABLED_ENV, "")
+    return raw.strip().lower() not in _FALSY_FLAG_VALUES
 
 
 def _hypothesis_for(aspect: str) -> str:
@@ -103,7 +124,8 @@ class AspectService:
         """Detect the aspects of one headline with polarities.
 
         Args:
-            text: The headline (empty → no aspects, no pipeline call).
+            text: The headline (empty → no aspects, no pipeline call);
+                truncated to :data:`ABSA_MAX_TEXT_CHARS` before inference.
             headline_sentiment: The document sentiment in [−1, +1]
                 (from :mod:`app.nlp.sentiment`) — drives the polarity.
 
@@ -116,7 +138,7 @@ class AspectService:
             return []
         zero_shot = self._pipeline()
         result = zero_shot(
-            text,
+            text[:ABSA_MAX_TEXT_CHARS],
             candidate_labels=list(ASPECT_TAXONOMY),
             multi_label=True,
         )

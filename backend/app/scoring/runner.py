@@ -48,6 +48,7 @@ async def run_scoring(
     pillar_scores: dict[str, dict[str, float | None]],
     *,
     preset: WeightPreset = WeightPreset.BALANCED,
+    metrics: dict[str, dict[str, Any]] | None = None,
 ) -> RunResult:
     """Compute and publish one scoring run.
 
@@ -56,6 +57,9 @@ async def run_scoring(
         pillar_scores: Ticker → pillar → normalized 0–100 score (None or
             absent = missing pillar).
         preset: The weight preset.
+        metrics: Optional ticker → display metrics (``annualized_vol``,
+            ``dividend_yield``; decimal fractions) frozen onto the run's
+            composite rows. Absent/None values stay NULL (N/A).
 
     Returns:
         A :class:`RunResult`; ``published`` is False only when there is
@@ -117,6 +121,7 @@ async def run_scoring(
             )
         previous = previous_ranks.get(ticker)
         rank_changes[ticker] = _rank_delta(previous, position)
+        ticker_metrics = (metrics or {}).get(ticker, {})
         rows_composite.append(
             CompositeScore(
                 ticker=ticker,
@@ -125,6 +130,8 @@ async def run_scoring(
                 grade=grade_for(Decimal(str(result.score))) or "E",
                 rank=position,
                 computed_at=computed_at,
+                annualized_vol=_decimal_or_none(ticker_metrics.get("annualized_vol")),
+                dividend_yield=_decimal_or_none(ticker_metrics.get("dividend_yield")),
             )
         )
 
@@ -148,6 +155,13 @@ async def run_scoring(
         missing_pillars=sorted(missing_pillars),
         rank_changes=rank_changes,
     )
+
+
+def _decimal_or_none(value: Any) -> Decimal | None:
+    """A finite metric as Decimal (rounded to 6 places); None stays None."""
+    if not isinstance(value, int | float) or isinstance(value, bool) or value != value:
+        return None
+    return Decimal(str(round(float(value), 6)))
 
 
 def _rank_delta(previous_rank: int | None, current_rank: int) -> int | None:

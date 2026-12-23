@@ -1,0 +1,79 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "currency": "USD",
+          "symbol": "KO",
+          "exchangeName": "NYQ",
+          "instrumentType": "EQUITY",
+          "gmtoffset": -18000,
+          "timezone": "EST",
+          "exchangeTimezoneName": "America/New_York",
+          "regularMarketPrice": 70.12,
+          "dataGranularity": "1d",
+          "range": "1y"
+        },
+        "timestamp": [
+          1797435000,
+          1797521400
+        ],
+        "events": {
+          "dividends": {
+            "1789565400": {
+              "amount": 0.51,
+              "date": 1789565400
+            },
+            "1781616600": {
+              "amount": 0.51,
+              "date": 1781616600
+            },
+            "1773667800": {
+              "amount": 0.485,
+              "date": 1773667800
+            },
+            "1765981800": {
+              "amount": 0.485,
+              "date": 1765981800
+            }
+          }
+        },
+        "indicators": {
+          "quote": [
+            {
+              "open": [
+                70.0,
+                70.5
+              ],
+              "high": [
+                71.0,
+                71.2
+              ],
+              "low": [
+                69.5,
+                70.1
+              ],
+              "close": [
+                70.4,
+                70.12
+              ],
+              "volume": [
+                12000000,
+                11000000
+              ]
+            }
+          ],
+          "adjclose": [
+            {
+              "adjclose": [
+                70.4,
+                70.12
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "error": null
+  }
+}

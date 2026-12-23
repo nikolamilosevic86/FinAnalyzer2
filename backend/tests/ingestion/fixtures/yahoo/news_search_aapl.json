@@ -1,0 +1,33 @@
+{
+  "explains": [],
+  "count": 3,
+  "quotes": [],
+  "news": [
+    {
+      "uuid": "3f1c2a9e-1111-4c1b-9a8e-0b2d6f7a1c01",
+      "title": "Apple <b>beats</b> quarterly estimates &amp; raises dividend",
+      "publisher": "Reuters",
+      "link": "https://finance.yahoo.com/news/apple-beats-estimates-120000123.html",
+      "providerPublishTime": 1766400000,
+      "type": "STORY",
+      "relatedTickers": ["AAPL", "MSFT"]
+    },
+    {
+      "uuid": "9a8b7c6d-2222-4c1b-9a8e-0b2d6f7a1c02",
+      "title": "Oil prices slip as supply worries ease",
+      "publisher": "Bloomberg",
+      "link": "https://finance.yahoo.com/news/oil-prices-slip-130000456.html",
+      "providerPublishTime": 1766403600,
+      "type": "STORY",
+      "relatedTickers": ["CL=F"]
+    },
+    {
+      "uuid": "5e4d3c2b-3333-4c1b-9a8e-0b2d6f7a1c03",
+      "title": "Apple supplier ramps iPhone production",
+      "publisher": "Motley Fool",
+      "link": "https://finance.yahoo.com/m/abc123/apple-supplier-ramps.html",
+      "providerPublishTime": 1766407200,
+      "type": "STORY"
+    }
+  ]
+}

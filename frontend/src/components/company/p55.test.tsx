@@ -14,16 +14,40 @@ import {
 } from "./modelVoteDisplay";
 import { RankChangeArrow } from "./RankChangeArrow";
 import { CompanyPage } from "../../pages/CompanyPage";
-import type { AnalysisResponse, ScoreBreakdownResponse, ModelVote } from "../../api/company";
+import type {
+  AnalysisResponse,
+  ScoreBreakdownResponse,
+  ModelVote,
+} from "../../api/company";
 
 const AGREEING: ModelVote[] = [
-  { model_name: "random_forest", model_version: "rf-v1", probability: 0.7, label: "BUY" },
-  { model_name: "lightgbm", model_version: "lgbm-v1", probability: 0.75, label: "BUY" },
+  {
+    model_name: "random_forest",
+    model_version: "rf-v1",
+    probability: 0.7,
+    label: "BUY",
+  },
+  {
+    model_name: "lightgbm",
+    model_version: "lgbm-v1",
+    probability: 0.75,
+    label: "BUY",
+  },
 ];
 
 const DISAGREEING: ModelVote[] = [
-  { model_name: "random_forest", model_version: "rf-v1", probability: 0.2, label: "AVOID" },
-  { model_name: "lightgbm", model_version: "lgbm-v1", probability: 0.8, label: "BUY" },
+  {
+    model_name: "random_forest",
+    model_version: "rf-v1",
+    probability: 0.2,
+    label: "AVOID",
+  },
+  {
+    model_name: "lightgbm",
+    model_version: "lgbm-v1",
+    probability: 0.8,
+    label: "BUY",
+  },
 ];
 
 const BREAKDOWN: ScoreBreakdownResponse = {
@@ -38,8 +62,20 @@ const BREAKDOWN: ScoreBreakdownResponse = {
     computed_at: "2026-12-22T01:00:00Z",
   },
   pillars: [
-    { pillar: "graham", normalized: 65, weight: 0.16, inputs: null, reason: null },
-    { pillar: "ml", normalized: null, weight: null, inputs: null, reason: "no predictions" },
+    {
+      pillar: "graham",
+      normalized: 65,
+      weight: 0.16,
+      inputs: null,
+      reason: null,
+    },
+    {
+      pillar: "ml",
+      normalized: null,
+      weight: null,
+      inputs: null,
+      reason: "no predictions",
+    },
   ],
 };
 
@@ -64,7 +100,9 @@ const ANALYSIS: AnalysisResponse = {
 };
 
 function renderWithClient(ui: ReactElement): void {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 
@@ -147,20 +185,36 @@ describe("CompanyPage header wiring", () => {
       vi.fn((input: RequestInfo | URL) => {
         const url = String(input);
         if (url.includes("/score-breakdown")) {
-          return Promise.resolve(new Response(JSON.stringify(BREAKDOWN), { status: 200 }));
+          return Promise.resolve(
+            new Response(JSON.stringify(BREAKDOWN), { status: 200 }),
+          );
         }
         if (url.includes("/analysis")) {
-          return Promise.resolve(new Response(JSON.stringify(ANALYSIS), { status: 200 }));
+          return Promise.resolve(
+            new Response(JSON.stringify(ANALYSIS), { status: 200 }),
+          );
         }
         if (url.includes("/sentiment-series") || url.includes("/news")) {
           return Promise.resolve(
-            new Response(JSON.stringify({ ticker: "AAPL", points: [], total: 0, items: [] }), {
-              status: 200,
-            }),
+            new Response(
+              JSON.stringify({
+                ticker: "AAPL",
+                points: [],
+                total: 0,
+                items: [],
+              }),
+              {
+                status: 200,
+              },
+            ),
           );
         }
         if (url.includes("/prices")) {
-          return Promise.resolve(new Response(JSON.stringify({ ticker: "AAPL", bars: [] }), { status: 200 }));
+          return Promise.resolve(
+            new Response(JSON.stringify({ ticker: "AAPL", bars: [] }), {
+              status: 200,
+            }),
+          );
         }
         if (url.endsWith("/company/AAPL")) {
           return Promise.resolve(
@@ -177,7 +231,13 @@ describe("CompanyPage header wiring", () => {
                   is_eurostoxx50: false,
                   is_dax: false,
                 },
-                price: { close: 102, as_of: "2026-12-22", week_52_high: 150, week_52_low: 90, reason: null },
+                price: {
+                  close: 102,
+                  as_of: "2026-12-22",
+                  week_52_high: 150,
+                  week_52_low: 90,
+                  reason: null,
+                },
                 fundamentals_as_of: null,
                 fundamentals: [],
               }),
@@ -187,9 +247,12 @@ describe("CompanyPage header wiring", () => {
         }
         // Remaining detail endpoints: empty-but-valid payloads.
         return Promise.resolve(
-          new Response(JSON.stringify({ reason: "no data", executives: [], peers: [] }), {
-            status: 200,
-          }),
+          new Response(
+            JSON.stringify({ reason: "no data", executives: [], peers: [] }),
+            {
+              status: 200,
+            },
+          ),
         );
       }),
     );
@@ -206,5 +269,24 @@ describe("CompanyPage header wiring", () => {
     expect(header.textContent).toContain("1/6"); // only graham has data
     expect(header.textContent).toContain("rank #3");
     expect(screen.getByLabelText("rank down 2")).toBeTruthy();
+  });
+
+  it("renders the financial statements section, tolerating a malformed payload", async () => {
+    mockCompanyFetch();
+    renderWithClient(<CompanyPage ticker="AAPL" />);
+    expect(
+      await screen.findByRole("region", { name: "Financial statements" }),
+    ).toBeInTheDocument();
+    // The catch-all mock omits `periods` → empty state with the reason.
+    expect(await screen.findByText(/N\/A — no data/)).toBeInTheDocument();
+  });
+
+  it("shows the 52-week range position as a one-decimal percentage", async () => {
+    mockCompanyFetch();
+    renderWithClient(<CompanyPage ticker="AAPL" />);
+    // close 102 within 90–150 → 20.0% of the range.
+    await waitFor(() => {
+      expect(screen.getByText("20.0%")).toBeTruthy();
+    });
   });
 });

@@ -1,12 +1,15 @@
 """SEC EDGAR provider: universe and XBRL statements (design §5.1).
 
 Free, no-auth, documented 10 req/s limit. Requires a declared User-Agent per
-SEC fair-access policy. Statements come from the ``companyfacts`` API; the
-nightly bulk ``companyfacts.zip`` path lands with the P1.2 sync job.
+SEC fair-access policy. The universe comes from
+``company_tickers_exchange.json`` screened to listed exchanges; statements
+come from the ``companyfacts`` API, aggregated into annual rows per
+(fiscal period, statement type) matching the ``statement`` table.
 """
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import httpx
@@ -15,20 +18,52 @@ from app.ingestion.base import DataProvider, NoDataError, ProviderError
 from app.ingestion.ratelimit import RateLimiter
 
 _BASE_URL = "https://www.sec.gov"
+# XBRL JSON APIs (companyfacts) are served from data.sec.gov only.
+_DATA_BASE_URL = "https://data.sec.gov"
 # SEC fair-access policy: declare who you are.
 _USER_AGENT = "FinAnalyzer2 research tool admin@finanalyzer2.dev"
-# Concepts mapped into the statement store (design §5.2 statement table).
-_STATEMENT_CONCEPTS = (
-    "Revenues",
-    "RevenueFromContractWithCustomerExcludingAssessedTax",
-    "NetIncomeLoss",
-    "GrossProfit",
-    "OperatingIncomeLoss",
-    "Assets",
-    "Liabilities",
-    "StockholdersEquity",
-    "NetCashProvidedByUsedInOperatingActivities",
+_TICKER_FILE = "/files/company_tickers.json"
+_TICKER_EXCHANGE_FILE = "/files/company_tickers_exchange.json"
+_CIK_WIDTH = 10
+# US universe screen (design §1 G1): Nasdaq + NYSE + AMEX (+ CBOE listings).
+# OTC, TXSE and rows without an exchange are excluded. Compared casefolded.
+_LISTED_EXCHANGES = frozenset(
+    name.casefold()
+    for name in ("Nasdaq", "NYSE", "NYSE American", "NYSE MKT", "NYSE Arca", "AMEX", "CBOE")
 )
+# Concept → statement type for the statement store (design §5.2 statement
+# table; F-Score inputs in ``app/scoring/pillars/quality.py``).
+_CONCEPT_STMT_TYPES: dict[str, str] = {
+    "Revenues": "income",
+    "RevenueFromContractWithCustomerExcludingAssessedTax": "income",
+    "NetIncomeLoss": "income",
+    "GrossProfit": "income",
+    "OperatingIncomeLoss": "income",
+    # Per-share amount; reported under the "USD/shares" unit key.
+    "EarningsPerShareDiluted": "income",
+    "Assets": "balance",
+    "Liabilities": "balance",
+    "StockholdersEquity": "balance",
+    "AssetsCurrent": "balance",
+    "LiabilitiesCurrent": "balance",
+    "LongTermDebtNoncurrent": "balance",
+    "CommonStockSharesOutstanding": "balance",
+    # Altman Z-score input (retained earnings / total assets).
+    "RetainedEarningsAccumulatedDeficit": "balance",
+    "NetCashProvidedByUsedInOperatingActivities": "cashflow",
+}
+# Concepts mapped into the statement store.
+_STATEMENT_CONCEPTS = tuple(_CONCEPT_STMT_TYPES)
+_REVENUE_CONCEPT = "Revenues"
+_REVENUE_ASC606_CONCEPT = "RevenueFromContractWithCustomerExcludingAssessedTax"
+_ANNUAL_FORM_PREFIX = "10-K"
+_FULL_YEAR_FP = "FY"
+# A full fiscal year spans ~52-53 weeks; tolerate calendar/53-week drift.
+_ANNUAL_SPAN_MIN_DAYS = 350
+_ANNUAL_SPAN_MAX_DAYS = 380
+# Fiscal years returned per ticker (F-Score needs two; history for trends).
+_MAX_FISCAL_YEARS = 5
+_PERIOD_YEAR_CHARS = 4
 
 
 class EdgarProvider(DataProvider):
@@ -48,6 +83,8 @@ class EdgarProvider(DataProvider):
         self._client.headers["User-Agent"] = _USER_AGENT
         # Documented SEC limit: 10 requests/second.
         self._limiter = RateLimiter(rate_per_second=10)
+        # Ticker → zero-padded CIK, fetched once per provider instance.
+        self._cik_map: dict[str, str] | None = None
 
     @property
     def client(self) -> httpx.AsyncClient:
@@ -55,28 +92,73 @@ class EdgarProvider(DataProvider):
         return self._client
 
     async def _get_json(self, path: str) -> Any:
-        """GET a JSON document with rate limiting and error mapping."""
+        """GET a JSON document with rate limiting and error mapping.
+
+        Args:
+            path: Path relative to the EDGAR base URL.
+
+        Returns:
+            The decoded JSON document.
+
+        Raises:
+            ProviderError: Transport failure, non-200 status, or invalid JSON.
+        """
         await self._limiter.acquire()
-        response = await self._client.get(path)
+        try:
+            response = await self._client.get(path)
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"edgar: fetch failed for {path}: {type(exc).__name__}") from exc
         if response.status_code != 200:
             raise ProviderError(f"edgar: HTTP {response.status_code} for {path}")
-        return response.json()
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise ProviderError(f"edgar: invalid JSON for {path}") from exc
 
     async def get_universe(self) -> list[dict[str, Any]]:
-        """Return the US universe from ``company_tickers.json``.
+        """Return the screened US universe from ``company_tickers_exchange.json``.
 
-        Each row carries the zero-padded CIK (required for EDGAR joins) and
-        USD as the reporting currency (US-listed names).
+        Only names listed on Nasdaq, NYSE, NYSE American/AMEX or CBOE pass
+        the screen (design §1 G1); OTC and exchange-less rows are dropped.
+        Each row carries the zero-padded CIK (required for EDGAR joins), the
+        listing exchange, and USD as the reporting currency.
+
+        Returns:
+            Rows with ticker, cik, name, exchange, sector (None), currency.
+
+        Raises:
+            ProviderError: The file is unreachable or malformed.
         """
-        payload = await self._get_json("/files/company_tickers.json")
+        payload = await self._get_json(_TICKER_EXCHANGE_FILE)
+        if not isinstance(payload, dict):
+            raise ProviderError("edgar: malformed ticker exchange file")
+        fields = payload.get("fields")
+        data = payload.get("data")
+        if not isinstance(fields, list) or not isinstance(data, list):
+            raise ProviderError("edgar: malformed ticker exchange file")
+        try:
+            cik_idx, name_idx, ticker_idx, exchange_idx = (
+                fields.index(column) for column in ("cik", "name", "ticker", "exchange")
+            )
+        except ValueError as exc:
+            raise ProviderError("edgar: ticker exchange file missing columns") from exc
+
         universe: list[dict[str, Any]] = []
-        for record in payload.values():
+        for record in data:
+            if not isinstance(record, list) or len(record) < len(fields):
+                continue
+            exchange = record[exchange_idx]
+            ticker = record[ticker_idx]
+            if not isinstance(exchange, str) or exchange.casefold() not in _LISTED_EXCHANGES:
+                continue
+            if not isinstance(ticker, str) or not ticker:
+                continue
             universe.append(
                 {
-                    "ticker": record["ticker"],
-                    "cik": str(record["cik_str"]).zfill(10),
-                    "name": record["title"],
-                    "exchange": None,
+                    "ticker": ticker,
+                    "cik": str(record[cik_idx]).zfill(_CIK_WIDTH),
+                    "name": record[name_idx],
+                    "exchange": exchange,
                     "sector": None,
                     "currency": "USD",
                 }
@@ -84,45 +166,140 @@ class EdgarProvider(DataProvider):
         return universe
 
     async def get_statements(self, ticker: str) -> list[dict[str, Any]]:
-        """Return XBRL fact rows for ``ticker`` from ``companyfacts``.
+        """Return annual statement rows for ``ticker`` from ``companyfacts``.
 
-        Each row is one (concept, period) observation with its filing date —
-        the ``filed_at`` that point-in-time feature construction (§6.1)
-        depends on.
+        XBRL observations are aggregated into one row per (fiscal period,
+        statement type): only full-year 10-K observations are kept, grouped
+        by the calendar year of ``period_end`` (a 10-K carries prior-year
+        comparatives under the same ``fy`` tag), and duplicates resolve to
+        the latest filing (restatements win). Observations are read from
+        every unit key, so values are in the concept's reporting unit (USD
+        for monetary concepts, shares for share counts, USD/share for EPS).
+
+        Args:
+            ticker: US ticker as listed in the EDGAR ticker file.
+
+        Returns:
+            Up to the five most recent fiscal years, one row per statement
+            type: ``ticker``, ``period`` (``FY{year}``), ``period_end``,
+            ``stmt_type``, ``values`` (concept → number), ``filed_at`` (the
+            point-in-time availability date, §6.1), ``form``, ``fy``, ``fp``.
+
+        Raises:
+            NoDataError: Unknown ticker, or no mapped annual facts.
+            ProviderError: EDGAR is unreachable or returns an error.
         """
         cik = await self._cik_for(ticker)
-        payload = await self._get_json(f"/api/xbrl/companyfacts/CIK{cik}.json")
-        facts = payload.get("facts", {}).get("us-gaap", {})
+        payload = await self._get_json(f"{_DATA_BASE_URL}/api/xbrl/companyfacts/CIK{cik}.json")
+        facts = payload.get("facts", {}).get("us-gaap", {}) if isinstance(payload, dict) else {}
         if not facts:
             raise NoDataError(f"edgar: no facts for {ticker}")
 
-        rows: list[dict[str, Any]] = []
+        # (period, concept) → latest annual observation.
+        latest: dict[tuple[str, str], dict[str, Any]] = {}
         for concept, concept_data in facts.items():
-            if concept not in _STATEMENT_CONCEPTS:
+            if concept not in _CONCEPT_STMT_TYPES or not isinstance(concept_data, dict):
                 continue
             for unit_observations in concept_data.get("units", {}).values():
                 for obs in unit_observations:
-                    rows.append(
-                        {
-                            "ticker": ticker,
-                            "concept": concept,
-                            "period_start": obs.get("start"),
-                            "period_end": obs["end"],
-                            "value": obs["val"],
-                            "form": obs.get("form"),
-                            "fy": obs.get("fy"),
-                            "fp": obs.get("fp"),
-                            "filed_at": obs.get("filed"),
-                        }
-                    )
+                    if not _is_annual_observation(obs):
+                        continue
+                    key = (f"FY{obs['end'][:_PERIOD_YEAR_CHARS]}", concept)
+                    prior = latest.get(key)
+                    if prior is None or _recency(obs) > _recency(prior):
+                        latest[key] = obs
+
+        periods = sorted({period for period, _ in latest}, reverse=True)[:_MAX_FISCAL_YEARS]
+        rows: list[dict[str, Any]] = []
+        for period in periods:
+            by_type: dict[str, dict[str, dict[str, Any]]] = {}
+            for (obs_period, concept), obs in latest.items():
+                if obs_period == period:
+                    by_type.setdefault(_CONCEPT_STMT_TYPES[concept], {})[concept] = obs
+            for stmt_type in sorted(by_type):
+                rows.append(_statement_row(ticker, period, stmt_type, by_type[stmt_type]))
         if not rows:
-            raise NoDataError(f"edgar: no mapped statement concepts for {ticker}")
+            raise NoDataError(f"edgar: no mapped annual statement concepts for {ticker}")
         return rows
 
     async def _cik_for(self, ticker: str) -> str:
-        """Resolve a ticker to its zero-padded CIK via the ticker file."""
-        payload = await self._get_json("/files/company_tickers.json")
-        for record in payload.values():
-            if record["ticker"].upper() == ticker.upper():
-                return str(record["cik_str"]).zfill(10)
-        raise NoDataError(f"edgar: unknown ticker {ticker}")
+        """Resolve a ticker to its zero-padded CIK via the cached ticker file.
+
+        The ~1 MB ticker file is fetched once per provider instance; the
+        nightly sync resolves thousands of tickers against the same map.
+
+        Raises:
+            NoDataError: The ticker is not in the EDGAR ticker file.
+            ProviderError: The ticker file is unreachable.
+        """
+        if self._cik_map is None:
+            payload = await self._get_json(_TICKER_FILE)
+            records = payload.values() if isinstance(payload, dict) else ()
+            self._cik_map = {
+                str(record["ticker"]).upper(): str(record["cik_str"]).zfill(_CIK_WIDTH)
+                for record in records
+                if isinstance(record, dict) and "ticker" in record and "cik_str" in record
+            }
+        cik = self._cik_map.get(ticker.upper())
+        if cik is None:
+            raise NoDataError(f"edgar: unknown ticker {ticker}")
+        return cik
+
+
+def _is_annual_observation(obs: Any) -> bool:
+    """Whether an XBRL observation is a full-year 10-K value.
+
+    Duration observations (with ``start``) must span ~one year; instant
+    observations (balance-sheet concepts, no ``start``) qualify as-is.
+    Non-numeric values are rejected (provider data is untrusted input).
+    """
+    if not isinstance(obs, dict):
+        return False
+    form = obs.get("form")
+    value = obs.get("val")
+    if not isinstance(form, str) or not form.startswith(_ANNUAL_FORM_PREFIX):
+        return False
+    if obs.get("fp") != _FULL_YEAR_FP:
+        return False
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    try:
+        end = date.fromisoformat(str(obs.get("end")))
+        start_raw = obs.get("start")
+        if start_raw is None:
+            return True
+        span_days = (end - date.fromisoformat(str(start_raw))).days
+    except ValueError:
+        return False
+    return _ANNUAL_SPAN_MIN_DAYS <= span_days <= _ANNUAL_SPAN_MAX_DAYS
+
+
+def _recency(obs: dict[str, Any]) -> tuple[str, str]:
+    """Sort key preferring the latest filing, then the latest period end."""
+    return (str(obs.get("filed") or ""), str(obs["end"]))
+
+
+def _statement_row(
+    ticker: str, period: str, stmt_type: str, observations: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """Build one (period, stmt_type) statement row from its observations.
+
+    Filing metadata (``filed_at``, ``form``, ``fy``, ``fp``) comes from the
+    most recent observation so point-in-time joins use the date by which
+    every value in the row was public.
+    """
+    values: dict[str, Any] = {concept: obs["val"] for concept, obs in observations.items()}
+    if _REVENUE_CONCEPT not in values and _REVENUE_ASC606_CONCEPT in values:
+        values[_REVENUE_CONCEPT] = values[_REVENUE_ASC606_CONCEPT]
+    newest = max(observations.values(), key=_recency)
+    return {
+        "ticker": ticker,
+        "period": period,
+        "period_end": max(str(obs["end"]) for obs in observations.values()),
+        "stmt_type": stmt_type,
+        "values": values,
+        "filed_at": newest.get("filed"),
+        "form": newest.get("form"),
+        "fy": newest.get("fy"),
+        "fp": newest.get("fp"),
+    }

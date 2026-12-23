@@ -17,7 +17,13 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY app ./app
 
-RUN pip install --no-cache-dir -e .
+# Set --build-arg INSTALL_NLP=true to bundle torch/transformers for FinBERT sentiment.
+ARG INSTALL_NLP=false
+RUN if [ "$INSTALL_NLP" = "true" ]; then \
+        pip install --no-cache-dir -e ".[nlp]"; \
+    else \
+        pip install --no-cache-dir -e .; \
+    fi
 
 # Non-root runtime user.
 RUN useradd --create-home --uid 10001 appuser

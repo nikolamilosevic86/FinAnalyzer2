@@ -4,13 +4,21 @@
  * and consistent. Tone: numbers first, plain language, hedged claims.
  */
 export const HELP = {
-  score: "The composite score blends six pillars (0–100, higher = more attractive per the model). It is a model estimate, not advice — see the breakdown for each pillar's contribution.",
+  score:
+    "The composite score blends six pillars (0–100, higher = more attractive per the model). It is a model estimate, not advice — see the breakdown for each pillar's contribution.",
   confidence:
     "How many of the six pillars had data for this company. A partial set (e.g. 4/6) means the weights were re-normalized over the available pillars — the score is still comparable, but less certain.",
   riskBand:
     "Annualized volatility of the last year of daily returns: Low < 20%, Moderate 20–35%, High > 35%. Historical volatility is not a prediction of future risk.",
+  riskBandUnavailable: "N/A — volatility not available",
   dividendYield:
     "Trailing twelve-month dividends divided by the current price, in the company's reporting currency. N/A means the company pays no dividend or the data is unavailable.",
+  noScoringRunTitle: "No scoring run has been published yet.",
+  noScoringRunBody:
+    "The ranking fills in automatically after the nightly data syncs and the scoring run complete. To populate it now on a local install, trigger a scoring refresh:",
+  noScoringRunCommand:
+    'curl -X POST "http://localhost:8001/admin/refresh?scope=scoring"',
+  emptyRankingPage: "No companies on this page.",
   rankChange:
     "Change in rank versus the previous published scoring run. ▲ means the company moved up; ▼ means it moved down.",
   priceChart:
@@ -27,6 +35,8 @@ export const HELP = {
     "Aspects are the news topics the model detected (Earnings, Guidance, Litigation/Regulatory, …). Each chip's polarity follows the headline's sentiment.",
   fundamentalsGrid:
     "Each metric is shown against the median of same-sector companies: ▲ means the company is above the sector median, ▼ below, ● at it. For valuation multiples lower is usually better; for yields higher is better. N/A means the data source did not provide the metric.",
+  financials:
+    "Annual figures from SEC 10-K filings, in the company's reporting currency. Margins are shares of revenue; ROE is net income ÷ shareholders' equity. Historical, not a forecast.",
   intrinsicValue:
     "Graham's revised formula V = EPS × (8.5 + 2g) × 4.4 / Y estimates intrinsic value from trailing earnings, capped growth (−5% to +15%), and the AAA bond yield. The margin of safety is (V − price) / V: positive means the model estimates the price is below intrinsic value. A rule-of-thumb estimate, not advice.",
   scoreBreakdown:
@@ -48,7 +58,7 @@ export const HELP = {
   allocationTable:
     "Each row is one holding: its weight in the portfolio, its sector, and its share of total portfolio risk. A share of risk above the weight means the position contributes more risk than its size suggests (concentration); a negative share means the position historically reduces portfolio risk (a diversifier). Model estimates, not advice.",
   frontierChart:
-    "The efficient frontier shows the return/volatility trade-off: Min vol is the lowest-risk mix, Max Sharpe the best return per unit of risk, and Your portfolio the optimizer's pick for your risk aversion. Hover a marker for its top holdings. Historical estimates, not predictions.",
+    "Three reference points on the efficient frontier (the best expected return for each level of volatility): Min vol is the lowest-risk mix, Max Sharpe the best return per unit of risk, and Your portfolio the optimizer's pick for your risk aversion. Only these three points are computed — no curve is drawn between them. Hover a marker for its top holdings. Historical estimates, not predictions.",
   correlationHeatmap:
     "How the holdings' returns move together, from −1 (opposite) to +1 (identical). Lower correlations between holdings mean better diversification. Based on the last year of daily returns; correlations change over time.",
   pillarRadar:

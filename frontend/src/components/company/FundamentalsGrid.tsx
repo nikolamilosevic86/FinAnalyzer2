@@ -9,7 +9,12 @@ import { LayoutCellsLarge } from "@gravity-ui/icons";
 import { Tooltip } from "@heroui/react";
 import type { MetricComparison } from "../../api/company";
 import { HELP } from "../../content/help";
-import { formatCurrencyCompact, formatDeltaPercent } from "../../lib/format";
+import {
+  formatCurrency,
+  formatCurrencyCompact,
+  formatDeltaPercent,
+  formatPercent,
+} from "../../lib/format";
 import { EmptyState } from "../ui/EmptyState";
 import { SectionCard } from "../ui/SectionCard";
 
@@ -45,6 +50,7 @@ const METRIC_LABELS: Record<string, string> = {
   ps_ratio: "P/S",
   market_cap: "Market cap",
   dividend_yield: "Dividend yield",
+  eps_ttm: "EPS (TTM)",
 };
 
 /** Whether the company's position vs the median is favourable. */
@@ -93,13 +99,14 @@ export function FundamentalsGrid({
               <tbody>
                 {metrics.map((metric) => {
                   const label = METRIC_LABELS[metric.metric] ?? metric.metric;
-                  const isCurrencyMetric = metric.metric === "market_cap";
                   const format = (value: number): string =>
-                    isCurrencyMetric
+                    metric.metric === "market_cap"
                       ? formatCurrencyCompact(value, currency)
-                      : metric.metric === "dividend_yield"
-                        ? `${(value * 100).toFixed(1)}%`
-                        : value.toFixed(2);
+                      : metric.metric === "eps_ttm"
+                        ? formatCurrency(value, currency)
+                        : metric.metric === "dividend_yield"
+                          ? formatPercent(value)
+                          : value.toFixed(2);
                   const good = isFavourable(metric);
                   const tone =
                     good === null

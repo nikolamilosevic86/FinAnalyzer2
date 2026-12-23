@@ -12,7 +12,12 @@ from typing import Any
 import httpx
 import pytest
 from app.ingestion.base import ProviderError
-from app.seeds.universe import WikipediaEuropeanSource, _parse_constituents
+from app.seeds.universe import (
+    WikipediaEuropeanSource,
+    WikipediaSP500Source,
+    _parse_constituents,
+    _parse_sp500,
+)
 
 # Recorded-shape fixture: a wikitable with Ticker/Company/Country columns.
 _WIKI_HTML = """
@@ -89,3 +94,111 @@ def test_wikipedia_source_sets_user_agent() -> None:
     client = httpx.AsyncClient()
     source = WikipediaEuropeanSource(client=client)
     assert source._client.headers["User-Agent"].startswith("FinAnalyzer2")
+
+
+# Recorded-shape fixture of the S&P 500 page (Parsoid HTML): the
+# constituents table plus the "selected changes" table, which has no
+# Symbol/GICS Sector columns and must be ignored.
+_SP500_HTML = """
+<html><body>
+<table class="wikitable sortable" id="constituents"><tbody>
+<tr><th>Symbol</th><th>Security</th><th>GICS Sector</th><th>GICS Sub-Industry</th>
+<th>Headquarters Location</th><th>Date added</th><th>CIK</th><th>Founded</th></tr>
+<tr><td><a rel="mw:ExtLink" href="https://www.nasdaq.com/market-activity/stocks/aapl"
+ class="external text">AAPL</a></td><td><a href="./Apple_Inc.">Apple Inc.</a></td>
+<td>Information Technology</td><td>Technology Hardware, Storage &amp; Peripherals</td>
+<td>Cupertino, California</td><td>1982-11-30</td><td>0000320193</td><td>1977</td></tr>
+<tr><td><a rel="mw:ExtLink" href="https://www.nyse.com/quote/XNYS:BRK.B"
+ class="external text">BRK.B</a></td><td>Berkshire Hathaway</td><td>Financials</td>
+<td>Multi-Sector Holdings</td><td>Omaha, Nebraska</td><td>2010-02-16</td>
+<td>0001067983</td><td>1839</td></tr>
+<tr><td>BF.B</td><td>Brown&#8211;Forman</td><td>Consumer Staples</td>
+<td>Distillers &amp; Vintners</td><td>Louisville, Kentucky</td><td>1982-10-31</td>
+<td>0000014693</td><td>1870</td></tr>
+</tbody></table>
+<table class="wikitable sortable" id="changes"><tbody>
+<tr><th rowspan="2">Effective Date</th><th colspan="2">Added</th>
+<th colspan="2">Removed</th><th rowspan="2">Reason</th></tr>
+<tr><th>Ticker</th><th>Security</th><th>Ticker</th><th>Security</th></tr>
+<tr><td>2024-12-23</td><td>APO</td><td>Apollo</td><td>QRVO</td><td>Qorvo</td><td>x</td></tr>
+</tbody></table>
+</body></html>
+"""
+
+
+def test_parse_sp500_extracts_symbol_and_gics_sector() -> None:
+    """Constituent rows carry the symbol and GICS sector."""
+    rows = _parse_sp500(_SP500_HTML)
+
+    aapl = next(row for row in rows if row["ticker"] == "AAPL")
+    assert aapl["sector"] == "Information Technology"
+    assert len(rows) == 3  # the changes table is ignored
+
+
+def test_parse_sp500_normalizes_share_class_dots_to_dashes() -> None:
+    """Wikipedia "BRK.B" matches EDGAR "BRK-B" (dot → dash)."""
+    tickers = {row["ticker"] for row in _parse_sp500(_SP500_HTML)}
+
+    assert {"BRK-B", "BF-B"} <= tickers
+    assert "BRK.B" not in tickers
+
+
+def test_sp500_source_fetches_constituents_page() -> None:
+    """The source fetches the S&P 500 page via the Wikimedia REST API."""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, text=_SP500_HTML)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    source = WikipediaSP500Source(client=client)
+
+    import asyncio
+
+    rows = asyncio.run(source.get_constituents())
+    assert seen == ["https://en.wikipedia.org/api/rest_v1/page/html/List_of_S%26P_500_companies"]
+    assert len(rows) == 3
+    assert source._client.headers["User-Agent"].startswith("FinAnalyzer2")
+
+
+def test_sp500_source_raises_on_http_error() -> None:
+    """A non-200 response raises a typed ProviderError."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text="unavailable")
+
+    source = WikipediaSP500Source(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    import asyncio
+
+    with pytest.raises(ProviderError, match="503"):
+        asyncio.run(source.get_constituents())
+
+
+def test_sp500_source_maps_transport_error_to_provider_error() -> None:
+    """Network failures surface as ProviderError, not raw httpx errors."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    source = WikipediaSP500Source(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    import asyncio
+
+    with pytest.raises(ProviderError, match="wikipedia"):
+        asyncio.run(source.get_constituents())
+
+
+def test_sp500_source_raises_when_nothing_parses() -> None:
+    """A page without a constituents table raises (fail closed)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html><body>maintenance</body></html>")
+
+    source = WikipediaSP500Source(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    import asyncio
+
+    with pytest.raises(ProviderError):
+        asyncio.run(source.get_constituents())

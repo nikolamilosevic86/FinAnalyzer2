@@ -128,11 +128,45 @@ def test_providers_endpoint_lists_status(client: TestClient) -> None:
     assert isinstance(providers, list)
 
 
-def test_admin_refresh_triggers_scope(client: TestClient) -> None:
-    """POST /admin/refresh accepts a bounded scope enum."""
+def test_admin_refresh_triggers_scope(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """POST /admin/refresh accepts a bounded scope enum and starts its job."""
+    started: list[str] = []
+    monkeypatch.setattr("app.api.admin._start_job", started.append)
+
     response = client.post("/admin/refresh?scope=prices")
-    assert response.status_code == 200
-    assert response.json()["scope"] == "prices"
+
+    assert response.status_code == 202
+    assert response.json() == {"scope": "prices", "job": "price_sync", "status": "started"}
+    assert started == ["price_sync"]
+
+
+@pytest.mark.parametrize(
+    ("scope", "job"),
+    [
+        ("universe", "universe_refresh"),
+        ("fundamentals", "fundamentals_sync"),
+        ("news", "news_sync_us"),
+        ("analysts", "analyst_sync"),
+        ("statements", "statements_sync"),
+        ("scoring", "scoring_run"),
+        ("derived", "derived_fundamentals"),
+        ("sentiment", "sentiment_scoring"),
+    ],
+)
+def test_admin_refresh_maps_every_scope_to_a_registered_job(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, scope: str, job: str
+) -> None:
+    """Every scope maps to a job the scheduler registry actually knows."""
+    from app.core.scheduler import build_registry
+
+    started: list[str] = []
+    monkeypatch.setattr("app.api.admin._start_job", started.append)
+
+    response = client.post(f"/admin/refresh?scope={scope}")
+
+    assert response.status_code == 202
+    assert started == [job]
+    assert build_registry().get(job) is not None
 
 
 def test_admin_refresh_rejects_unknown_scope(client: TestClient) -> None:

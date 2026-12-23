@@ -1,12 +1,13 @@
 /**
- * FrontierChart — the efficient frontier with reference markers
- * (P6.5, design §4.4). Min-vol, max-Sharpe, and the user's portfolio
- * are labeled points (never color-only); hovering shows the metrics.
+ * FrontierChart — reference points on the efficient frontier
+ * (P6.5, design §4.4). The API returns only three points (min-vol,
+ * max-Sharpe, the user's portfolio), so they are drawn as labeled
+ * markers (never color-only) — no curve is interpolated between them.
+ * Hovering shows the metrics.
  */
 import { ChartLine } from "@gravity-ui/icons";
 import {
   CartesianGrid,
-  Line,
   ComposedChart,
   ResponsiveContainer,
   Scatter,
@@ -34,7 +35,6 @@ const KIND_COLOR: Record<FrontierPoint["kind"], string> = {
 /** The frontier chart with labeled reference markers. */
 export function FrontierChart({ points }: FrontierChartProps) {
   const pct = (value: number): string => `${(value * 100).toFixed(1)}%`;
-  const curve = [...points].sort((a, b) => a.exp_vol - b.exp_vol);
   return (
     <section aria-label="Efficient frontier" className="h-full">
       <SectionCard
@@ -68,7 +68,7 @@ export function FrontierChart({ points }: FrontierChartProps) {
           </div>
           <ResponsiveContainer width="100%" height={260}>
             <ComposedChart
-              data={curve}
+              data={points}
               margin={{ top: 16, right: 16, bottom: 16, left: 0 }}
             >
               <CartesianGrid {...GRID_PROPS} vertical />
@@ -127,19 +127,6 @@ export function FrontierChart({ points }: FrontierChartProps) {
                     </div>
                   );
                 }}
-              />
-              <Line
-                type="monotone"
-                dataKey="exp_return"
-                stroke="var(--accent)"
-                strokeOpacity={0.35}
-                strokeWidth={2}
-                strokeDasharray="6 4"
-                dot={false}
-                activeDot={false}
-                isAnimationActive={false}
-                legendType="none"
-                tooltipType="none"
               />
               {points.map((point) => (
                 <Scatter

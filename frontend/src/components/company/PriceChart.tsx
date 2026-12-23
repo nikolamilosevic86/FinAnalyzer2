@@ -25,7 +25,11 @@ import { useCompanyPrices } from "../../hooks/useCompany";
 import { useSentimentSeries } from "../../hooks/useNews";
 import { HELP } from "../../content/help";
 import { smaSeries } from "../../lib/sma";
-import { formatCurrency } from "../../lib/format";
+import {
+  formatCurrency,
+  formatDeltaPercent,
+  formatIsoDate,
+} from "../../lib/format";
 import { ChartTooltip } from "../charts/ChartTooltip";
 import {
   AXIS_PROPS,
@@ -106,7 +110,7 @@ export function PriceChart({ ticker, currency }: PriceChartProps) {
     const last = rows.at(-1);
     if (!last) return rows;
     const cutoff = new Date(last.date);
-    cutoff.setDate(cutoff.getDate() - RANGE_DAYS[range]);
+    cutoff.setUTCDate(cutoff.getUTCDate() - RANGE_DAYS[range]);
     const iso = cutoff.toISOString().slice(0, 10);
     const sliced = rows.filter((row) => row.date >= iso);
     return sliced.length >= 2 ? sliced : rows;
@@ -150,8 +154,7 @@ export function PriceChart({ ticker, currency }: PriceChartProps) {
               <span
                 className={`num text-sm font-semibold ${up ? "text-success" : "text-danger"}`}
               >
-                {up ? "+" : ""}
-                {(changePct * 100).toFixed(2)}%{" "}
+                {formatDeltaPercent(changePct)}{" "}
                 <span className="text-muted font-normal">· {range}</span>
               </span>
             </div>
@@ -217,7 +220,7 @@ export function PriceChart({ ticker, currency }: PriceChartProps) {
                     {...AXIS_PROPS}
                     minTickGap={40}
                     tickFormatter={(d: string) =>
-                      new Date(d).toLocaleDateString("en-US", {
+                      formatIsoDate(d, {
                         month: "short",
                         day: range === "1M" ? "numeric" : undefined,
                       })
@@ -245,9 +248,7 @@ export function PriceChart({ ticker, currency }: PriceChartProps) {
                     content={
                       <ChartTooltip
                         labelFormatter={(label) =>
-                          new Date(String(label)).toLocaleDateString("en-US", {
-                            dateStyle: "medium",
-                          })
+                          formatIsoDate(String(label), { dateStyle: "medium" })
                         }
                         valueFormatter={(value, entry) =>
                           typeof value !== "number"

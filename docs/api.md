@@ -17,7 +17,7 @@ All endpoints live under `/api/v1` (except health). Interactive OpenAPI docs are
 | Method | Path | Description |
 |---|---|---|
 | GET | `/universe?index=sp500\|europe\|all&tickers=A,B,C` | Tickers + metadata; `tickers=` filters to an explicit list (powers the watchlist universe) |
-| GET | `/ranking?universe=&sector=&min_score=&sort=&page=&page_size=` | Ranked rows (score, pillars, freshness). Pagination + filtering server-side; ETag caching |
+| GET | `/ranking?universe=sp500\|europe\|all&sector=&min_score=&tickers=&page=&page_size=` | Ranked rows (score, grade, pillars, `rank_change`, `risk_band`, `annualized_vol`, `dividend_yield` — null = N/A). `universe` filters on the company index flags. Pagination + filtering server-side; ETag caching |
 
 ### Company
 
@@ -25,6 +25,7 @@ All endpoints live under `/api/v1` (except health). Interactive OpenAPI docs are
 |---|---|---|
 | GET | `/company/{ticker}` | Profile, fundamentals, price meta |
 | GET | `/company/{ticker}/prices?range=1y` | OHLCV series |
+| GET | `/company/{ticker}/financials` | Annual statement history (revenue, net income, margins, EPS, assets, equity, debt, cash flow — oldest → newest; null = N/A, `reason` when empty) |
 | GET | `/company/{ticker}/news?limit=&window=` | News + sentiment + aspects |
 | GET | `/company/{ticker}/sentiment-series?window=90d` | Daily sentiment aggregates |
 | GET | `/company/{ticker}/analysts` | Consensus, distribution, targets |
@@ -53,7 +54,7 @@ All endpoints live under `/api/v1` (except health). Interactive OpenAPI docs are
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/admin/refresh?scope=prices\|fundamentals\|news\|scores` | Trigger job (auth) |
+| POST | `/admin/refresh?scope=universe\|prices\|fundamentals\|news\|analysts\|statements\|scoring` | Start the scope's job in the background; returns 202 `{scope, job, status}` (auth) |
 | GET | `/admin/health` | Provider health, job status, freshness |
 | GET | `/admin/providers` | Per-provider/domain status, contract-test results, circuit-breaker state |
 | POST | `/admin/providers/{name}/test` | Run contract test for one provider (auth) |

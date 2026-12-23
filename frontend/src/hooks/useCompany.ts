@@ -11,6 +11,7 @@ import type {
   AnalysisResponse,
   CompanyResponse,
   ExecutivesResponse,
+  FinancialsResponse,
   IntrinsicValueResponse,
   PeersResponse,
   PricesResponse,
@@ -30,7 +31,9 @@ export function useCompany(ticker: string): UseQueryResult<CompanyResponse> {
   return useQuery({
     queryKey: ["company", ticker],
     queryFn: async () => {
-      const response = await fetchWithRetry(`/api/v1/company/${encoded(ticker)}`);
+      const response = await fetchWithRetry(
+        `/api/v1/company/${encoded(ticker)}`,
+      );
       return (await response.json()) as CompanyResponse;
     },
   });
@@ -53,33 +56,45 @@ export function useCompanyPrices(
 }
 
 /** Fetch the latest analyst consensus snapshot. */
-export function useCompanyAnalysts(ticker: string): UseQueryResult<AnalystsResponse> {
+export function useCompanyAnalysts(
+  ticker: string,
+): UseQueryResult<AnalystsResponse> {
   return useQuery({
     queryKey: ["company-analysts", ticker],
     queryFn: async () => {
-      const response = await fetchWithRetry(`/api/v1/company/${encoded(ticker)}/analysts`);
+      const response = await fetchWithRetry(
+        `/api/v1/company/${encoded(ticker)}/analysts`,
+      );
       return (await response.json()) as AnalystsResponse;
     },
   });
 }
 
 /** Fetch the latest Graham intrinsic-value computation. */
-export function useIntrinsicValue(ticker: string): UseQueryResult<IntrinsicValueResponse> {
+export function useIntrinsicValue(
+  ticker: string,
+): UseQueryResult<IntrinsicValueResponse> {
   return useQuery({
     queryKey: ["company-intrinsic-value", ticker],
     queryFn: async () => {
-      const response = await fetchWithRetry(`/api/v1/company/${encoded(ticker)}/intrinsic-value`);
+      const response = await fetchWithRetry(
+        `/api/v1/company/${encoded(ticker)}/intrinsic-value`,
+      );
       return (await response.json()) as IntrinsicValueResponse;
     },
   });
 }
 
 /** Fetch officers + the six-month insider net. */
-export function useExecutives(ticker: string): UseQueryResult<ExecutivesResponse> {
+export function useExecutives(
+  ticker: string,
+): UseQueryResult<ExecutivesResponse> {
   return useQuery({
     queryKey: ["company-executives", ticker],
     queryFn: async () => {
-      const response = await fetchWithRetry(`/api/v1/company/${encoded(ticker)}/executives`);
+      const response = await fetchWithRetry(
+        `/api/v1/company/${encoded(ticker)}/executives`,
+      );
       return (await response.json()) as ExecutivesResponse;
     },
   });
@@ -90,30 +105,55 @@ export function usePeers(ticker: string): UseQueryResult<PeersResponse> {
   return useQuery({
     queryKey: ["company-peers", ticker],
     queryFn: async () => {
-      const response = await fetchWithRetry(`/api/v1/company/${encoded(ticker)}/peers`);
+      const response = await fetchWithRetry(
+        `/api/v1/company/${encoded(ticker)}/peers`,
+      );
       return (await response.json()) as PeersResponse;
     },
   });
 }
 
 /** Fetch the six-pillar score breakdown with raw inputs. */
-export function useScoreBreakdown(ticker: string): UseQueryResult<ScoreBreakdownResponse> {
+export function useScoreBreakdown(
+  ticker: string,
+): UseQueryResult<ScoreBreakdownResponse> {
   return useQuery({
     queryKey: ["company-breakdown", ticker],
     queryFn: async () => {
-      const response = await fetchWithRetry(`/api/v1/company/${encoded(ticker)}/score-breakdown`);
+      const response = await fetchWithRetry(
+        `/api/v1/company/${encoded(ticker)}/score-breakdown`,
+      );
       return (await response.json()) as ScoreBreakdownResponse;
     },
   });
 }
 
 /** Fetch the structured short/long-term analysis payloads. */
-export function useCompanyAnalysis(ticker: string): UseQueryResult<AnalysisResponse> {
+export function useCompanyAnalysis(
+  ticker: string,
+): UseQueryResult<AnalysisResponse> {
   return useQuery({
     queryKey: ["company-analysis", ticker],
     queryFn: async () => {
-      const response = await fetchWithRetry(`/api/v1/company/${encoded(ticker)}/analysis`);
+      const response = await fetchWithRetry(
+        `/api/v1/company/${encoded(ticker)}/analysis`,
+      );
       return (await response.json()) as AnalysisResponse;
+    },
+  });
+}
+
+/** Fetch the annual SEC statement periods (newest-first, up to 5). */
+export function useFinancials(
+  ticker: string,
+): UseQueryResult<FinancialsResponse> {
+  return useQuery({
+    queryKey: ["company-financials", ticker],
+    queryFn: async () => {
+      const response = await fetchWithRetry(
+        `/api/v1/company/${encoded(ticker)}/financials`,
+      );
+      return (await response.json()) as FinancialsResponse;
     },
   });
 }

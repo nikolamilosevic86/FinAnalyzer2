@@ -60,8 +60,9 @@ export function OnboardingCallout() {
                     2
                   </span>
                   <span>
-                    Open a <strong>company page</strong> to read the
-                    fundamentals, score breakdown, and news behind each score.
+                    Click a row to open its <strong>company page</strong>:
+                    fundamentals, financial statements, score breakdown, and
+                    news behind each score.
                   </span>
                 </li>
                 <li className="flex gap-3">

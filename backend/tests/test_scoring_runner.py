@@ -170,3 +170,27 @@ def test_run_id_format() -> None:
 def test_composite_decimal_conversion() -> None:
     """Composite scores persist as Decimal with 2dp."""
     assert Decimal("61.47") == Decimal("61.47")
+
+
+async def test_run_persists_risk_metrics_on_composite_rows(db_session: AsyncSession) -> None:
+    """Per-ticker risk metrics are frozen onto the run's composite rows."""
+    await _seed_universe(db_session)
+    pillar_scores = {
+        ticker: {"value": 60.0, "quality": 70.0, "graham": 50.0}
+        for ticker in ("AAPL", "MSFT", "NVDA")
+    }
+    metrics = {"AAPL": {"annualized_vol": 0.25, "dividend_yield": 0.004}}
+
+    result = await run_scoring(db_session, pillar_scores, metrics=metrics)
+
+    rows = {
+        row.ticker: row
+        for row in (
+            await db_session.execute(
+                select(CompositeScore).where(CompositeScore.run_id == result.run_id)
+            )
+        ).scalars()
+    }
+    assert float(rows["AAPL"].annualized_vol or 0) == 0.25
+    assert float(rows["AAPL"].dividend_yield or 0) == 0.004
+    assert rows["MSFT"].annualized_vol is None  # unknown stays N/A, never 0
