@@ -57,7 +57,7 @@ def test_admin_routes_require_dependency(client: TestClient) -> None:
         routes.extend(original.routes if original is not None else [route])
 
     admin_routes = [
-        route for route in routes if str(getattr(route, "path", "")).startswith("/admin")
+        route for route in routes if str(getattr(route, "path", "")).startswith("/api/v1/admin")
     ]
     assert admin_routes, "no admin routes registered"
     for route in admin_routes:
@@ -70,8 +70,8 @@ def test_admin_routes_require_dependency(client: TestClient) -> None:
 
 
 def test_health_reports_provider_status(client: TestClient) -> None:
-    """/admin/health returns freshness + provider sections."""
-    response = client.get("/admin/health")
+    """GET /api/v1/admin/health returns freshness + provider sections."""
+    response = client.get("/api/v1/admin/health")
     assert response.status_code == 200
     payload = response.json()
     assert "freshness" in payload
@@ -112,7 +112,7 @@ def test_provider_test_endpoint_triggers_contract_suite(
         ]
 
     monkeypatch.setattr("app.api.admin.run_provider_suite", fake_run_suite)
-    response = client.post("/admin/providers/broken/test")
+    response = client.post("/api/v1/admin/providers/broken/test")
 
     assert response.status_code == 200
     assert captured["provider"] == "broken"
@@ -121,19 +121,19 @@ def test_provider_test_endpoint_triggers_contract_suite(
 
 
 def test_providers_endpoint_lists_status(client: TestClient) -> None:
-    """/admin/providers returns per-provider status entries."""
-    response = client.get("/admin/providers")
+    """GET /api/v1/admin/providers returns per-provider status entries."""
+    response = client.get("/api/v1/admin/providers")
     assert response.status_code == 200
     providers = response.json()["providers"]
     assert isinstance(providers, list)
 
 
 def test_admin_refresh_triggers_scope(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """POST /admin/refresh accepts a bounded scope enum and starts its job."""
+    """POST /api/v1/admin/refresh accepts a bounded scope enum and starts its job."""
     started: list[str] = []
     monkeypatch.setattr("app.api.admin._start_job", started.append)
 
-    response = client.post("/admin/refresh?scope=prices")
+    response = client.post("/api/v1/admin/refresh?scope=prices")
 
     assert response.status_code == 202
     assert response.json() == {"scope": "prices", "job": "price_sync", "status": "started"}
@@ -162,7 +162,7 @@ def test_admin_refresh_maps_every_scope_to_a_registered_job(
     started: list[str] = []
     monkeypatch.setattr("app.api.admin._start_job", started.append)
 
-    response = client.post(f"/admin/refresh?scope={scope}")
+    response = client.post(f"/api/v1/admin/refresh?scope={scope}")
 
     assert response.status_code == 202
     assert started == [job]
@@ -171,5 +171,5 @@ def test_admin_refresh_maps_every_scope_to_a_registered_job(
 
 def test_admin_refresh_rejects_unknown_scope(client: TestClient) -> None:
     """An unknown scope is rejected with 422 (bounded input, §2)."""
-    response = client.post("/admin/refresh?scope=everything")
+    response = client.post("/api/v1/admin/refresh?scope=everything")
     assert response.status_code == 422

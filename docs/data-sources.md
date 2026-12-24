@@ -39,7 +39,7 @@ Every provider implementation ships with a **contract test suite** run nightly i
 3. **Freshness assertion**: latest price date ≤ 1 trading day old; latest news ≤ 24 h old.
 4. **Failure-mode assertions**: a deliberately invalid ticker must raise a typed error (verifies the provider distinguishes "no data" from "error", per yfinance #3119).
 
-A provider failing its contract test is automatically demoted in the `ProviderChain` priority order and flagged in `/admin/health`.
+A provider failing its contract test is automatically demoted in the `ProviderChain` priority order and flagged in `/api/v1/admin/health`.
 
 ## 4. Known-broken / constrained endpoints (as of 2026-12-21)
 
@@ -80,7 +80,7 @@ The universe includes ~90 European large caps (Euro Stoxx 50 + DAX 40). Per-doma
 
 All ingestion goes through a `DataProvider` interface with one method per data domain — `get_universe`, `get_prices`, `get_fundamentals`, `get_statements`, `get_analyst_data`, `get_news`, `get_officers`, `get_insider_tx`, `get_calendar`, `get_fx_rates`, `get_bond_yields`, `get_peers` (implementations return `NoDataError` for domains they don't cover, e.g. Finnhub news for European tickers) — with named implementations (`YFinanceProvider`, `FinnhubProvider`, `EdgarProvider`, `FredProvider`, …) and a `ProviderChain` that tries sources in priority order, records per-provider health, and falls back automatically.
 
-Rate limiting (token bucket per provider, sized to each provider's documented limit), exponential backoff, and response caching are built into the chain. **No domain may have a single-source dependency**: every domain in the table above has at least one viable fallback, and the chain's per-provider health is surfaced in `/admin/health`.
+Rate limiting (token bucket per provider, sized to each provider's documented limit), exponential backoff, and response caching are built into the chain. **No domain may have a single-source dependency**: every domain in the table above has at least one viable fallback, and the chain's per-provider health is surfaced in `/api/v1/admin/health`.
 
 ## 8. Storage
 

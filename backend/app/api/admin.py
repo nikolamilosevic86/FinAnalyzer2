@@ -164,7 +164,9 @@ def _chain_status(chain: ProviderChain, provider_name: str) -> str:
         return "unknown"
 
 
-router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
+# Mounted under /api/v1 like every other router — the frontend proxy only
+# forwards /api/*, so an unprefixed /admin is unreachable from the UI.
+router = APIRouter(prefix="/api/v1/admin", dependencies=[Depends(require_admin)])
 
 
 async def _run_job_in_background(job_name: str) -> None:

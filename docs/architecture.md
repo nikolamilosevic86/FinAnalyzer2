@@ -146,7 +146,7 @@ All non-2xx responses return `application/problem+json`:
 | Scalability | Full refresh of ~3,100 tickers ≤ 4 h on the free-tier stack; scoring run ≤ 10 min; portfolio optimization ≤ 5 s for N ≤ 50 |
 | Reliability | Provider fallback chain; per-provider circuit breaker; jobs idempotent & resumable; partial-run isolation |
 | Data quality | Schema validation on ingest; freshness per pillar; staleness flags; dedup on news |
-| Security | **No auth in v1** (single-user, localhost-bound): bind to localhost by default, `/admin/*` guarded by a shared no-op-ready dependency so an auth token can be added later without touching handlers; secrets via env; no PII stored; CORS locked to the frontend origin |
+| Security | **No auth in v1** (single-user, localhost-bound): bind to localhost by default, `/api/v1/admin/*` guarded by a shared no-op-ready dependency so an auth token can be added later without touching handlers; secrets via env; no PII stored; CORS locked to the frontend origin |
 | Observability | Structured logs, job metrics (rows in/out, error rates), provider latency dashboard |
 | Compliance | Prominent disclaimer on every page footer + analysis sections; "not financial advice" on AI content; source attribution on all data panels |
 | Deployability | **Podman** containers (rootless, daemonless): `podman-compose` for api, worker, postgres, frontend; single-VM or workstation deploy target; `.env` config |

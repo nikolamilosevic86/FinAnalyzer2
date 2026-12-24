@@ -54,10 +54,10 @@ All endpoints live under `/api/v1` (except health). Interactive OpenAPI docs are
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/admin/refresh?scope=universe\|prices\|fundamentals\|news\|analysts\|statements\|scoring` | Start the scope's job in the background; returns 202 `{scope, job, status}` (auth) |
-| GET | `/admin/health` | Provider health, job status, freshness |
-| GET | `/admin/providers` | Per-provider/domain status, contract-test results, circuit-breaker state |
-| POST | `/admin/providers/{name}/test` | Run contract test for one provider (auth) |
+| POST | `/api/v1/admin/refresh?scope=universe\|prices\|fundamentals\|news\|analysts\|statements\|scoring` | Start the scope's job in the background; returns 202 `{scope, job, status}` (auth) |
+| GET | `/api/v1/admin/health` | Provider health, job status, freshness |
+| GET | `/api/v1/admin/providers` | Per-provider/domain status, contract-test results, circuit-breaker state |
+| POST | `/api/v1/admin/providers/{name}/test` | Run contract test for one provider (auth) |
 
 ## 2. Input validation
 
@@ -87,7 +87,7 @@ All non-2xx responses return `application/problem+json`:
 
 ## 4. Security posture
 
-- **No auth in v1** (single-user, localhost-bound deployment). `/admin/*` routes go through a shared `require_admin` dependency (currently a no-op that binds to localhost) so an auth token can be added later **without touching handlers**.
+- **No auth in v1** (single-user, localhost-bound deployment). `/api/v1/admin/*` routes go through a shared `require_admin` dependency (currently a no-op that binds to localhost) so an auth token can be added later **without touching handlers**.
 - The API binds to localhost by default — never `0.0.0.0`.
 - CORS is locked to the frontend origin, never `*`.
 - Secrets only via environment variables; never logged, never in error messages.

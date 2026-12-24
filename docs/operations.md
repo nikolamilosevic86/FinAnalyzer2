@@ -87,7 +87,7 @@ All jobs are idempotent (upsert-based) and safe to re-run. Full job descriptions
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /admin/refresh?scope=universe\|prices\|fundamentals\|news\|analysts\|statements\|scoring\|derived\|sentiment` | Start the scope's job in the background (202; audited in `refresh_log`) |
+| `POST /api/v1/admin/refresh?scope=universe\|prices\|fundamentals\|news\|analysts\|statements\|scoring\|derived\|sentiment` | Start the scope's job in the background (202; audited in `refresh_log`) |
 | `GET /admin/health` | Provider health, job status, freshness |
 | `GET /admin/providers` | Per-provider/domain status, contract-test results, circuit-breaker state |
 | `POST /admin/providers/{name}/test` | Run the contract test for one provider |
@@ -140,7 +140,7 @@ CI runs all of this on every push: backend (ruff, mypy strict, pytest with ≥ 7
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Ranking rows show `N/A` scores | Scoring run hasn't published yet, or > 3 pillars missing | Check `GET /admin/health`; trigger `POST /admin/refresh?scope=scoring` |
+| Ranking rows show `N/A` scores | Scoring run hasn't published yet, or > 3 pillars missing | Check `GET /api/v1/admin/health`; trigger `POST /api/v1/admin/refresh?scope=scoring` (or the dashboard's Refresh analysis button) |
 | Graham intrinsic value N/A | `FRED_API_KEY` missing | Add the key, restart the api + worker containers |
 | No news for European tickers | Expected without Finnhub (EU routes via yfinance) | Verify worker logs; news sync for EU runs 4-hourly |
 | Provider outage banner | Circuit breaker open after repeated failures | Check `GET /admin/providers`; the chain falls back automatically; `[Retry]` re-fetches |

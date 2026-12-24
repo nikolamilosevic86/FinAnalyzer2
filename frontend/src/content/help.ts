@@ -17,7 +17,7 @@ export const HELP = {
   noScoringRunBody:
     "The ranking fills in automatically after the nightly data syncs and the scoring run complete. Use the Refresh analysis button to trigger them now.",
   noScoringRunCommand:
-    'curl -X POST "http://localhost:8001/admin/refresh?scope=scoring"',
+    'curl -X POST "http://localhost:8001/api/v1/admin/refresh?scope=scoring"',
   refreshAnalysis:
     "Starts a background scoring run: re-syncs prices and fundamentals, then recomputes every pillar score and the composite ranking. This takes several minutes for the full universe — the table updates when the run publishes. Model estimates, not advice.",
   emptyRankingPage: "No companies on this page.",
