@@ -15,6 +15,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Date,
     DateTime,
@@ -69,7 +70,9 @@ class PriceDaily(Base):
     low: Mapped[Decimal] = mapped_column(Numeric(18, 6))
     close: Mapped[Decimal] = mapped_column(Numeric(18, 6))
     adj_close: Mapped[Decimal] = mapped_column(Numeric(18, 6))
-    volume: Mapped[int] = mapped_column(Integer)
+    # 64-bit: mega-cap/ETF share counts exceed the int32 max (2,147,483,647) —
+    # e.g. RWAX traded 2.3B shares in one session.
+    volume: Mapped[int] = mapped_column(BigInteger)
 
 
 class FundamentalsSnapshot(Base):

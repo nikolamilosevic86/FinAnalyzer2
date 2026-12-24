@@ -195,3 +195,38 @@ async def test_all_nan_bars_reported_as_no_data(db_session: AsyncSession) -> Non
     result = await sync_prices(db_session, AllNanProvider(), ["AAPL"])
     assert result.succeeded == []
     assert "AAPL" in result.failed
+
+
+async def test_volume_above_int32_range_is_stored(db_session: AsyncSession) -> None:
+    """Mega-cap/ETF volume above the int32 max must persist, not crash.
+
+    Regression: RWAX traded 2,307,462,300 shares in a day; the ``volume``
+    column was ``Integer`` (int32, max 2,147,483,647), so asyncpg rejected
+    the upsert with ``value out of int32 range`` and the whole backfill
+    aborted. Volume is a share count and must be 64-bit.
+    """
+
+    class HugeVolumeProvider:
+        name = "huge-volume"
+
+        async def get_prices(self, ticker: str) -> list[dict[str, Any]]:
+            return [
+                {
+                    "ticker": ticker,
+                    "date": "2026-12-23",
+                    "open": Decimal("0.0001"),
+                    "high": Decimal("0.0002"),
+                    "low": Decimal("0.0001"),
+                    "close": Decimal("0.0002"),
+                    "adj_close": Decimal("0.0002"),
+                    "volume": 2_307_462_300,  # > 2**31 - 1
+                },
+            ]
+
+    await _seed_companies(db_session, ["RWAX"])
+    result = await sync_prices(db_session, HugeVolumeProvider(), ["RWAX"])
+
+    assert result.succeeded == ["RWAX"]
+    assert result.failed == {}
+    stored = await db_session.scalar(select(PriceDaily.volume).where(PriceDaily.ticker == "RWAX"))
+    assert stored == 2_307_462_300
