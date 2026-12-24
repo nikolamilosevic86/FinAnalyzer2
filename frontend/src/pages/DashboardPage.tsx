@@ -5,7 +5,7 @@
  * skeletons while loading, PanelErrorCard on failure, freshness banner,
  * CSV export of the current view.
  */
-import { ArrowDownToLine, Clock, Star, Database } from "@gravity-ui/icons";
+import { ArrowDownToLine, ArrowRotateRight, Clock, Star, Database } from "@gravity-ui/icons";
 import {
   Button,
   Card,
@@ -15,7 +15,9 @@ import {
   Skeleton,
 } from "@heroui/react";
 import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRanking } from "../hooks/useRanking";
+import { useRefreshAnalysis } from "../hooks/useRefreshAnalysis";
 import { HELP } from "../content/help";
 import { HowToRead } from "../components/charts/HowToRead";
 import { PanelErrorCard } from "../components/errors/PanelErrorCard";
@@ -94,6 +96,8 @@ export function DashboardPage({
   const [universe, setUniverse] = useState<Universe>("sp500");
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState("");
+  const queryClient = useQueryClient();
+  const refresh = useRefreshAnalysis();
   // An explicitly empty filter (empty watchlist) must NOT fall through to
   // the unfiltered ranking — distinguish "no filter" from "empty filter".
   const filterActive = tickerFilter !== undefined;
@@ -136,6 +140,24 @@ export function DashboardPage({
               }}
             />
           )}
+          <Button
+            size="sm"
+            variant="secondary"
+            onPress={() =>
+              refresh.mutate(undefined, {
+                onSuccess: () => {
+                  // The job runs in the background; refetch when the user
+                  // next looks (staleTime still applies for in-flight views).
+                  void queryClient.invalidateQueries({ queryKey: ["ranking"] });
+                },
+              })
+            }
+            aria-label="Refresh analysis: re-run the scoring pipeline"
+            isDisabled={refresh.isPending}
+          >
+            <ArrowRotateRight className="size-4" />
+            {refresh.isPending ? "Starting…" : "Refresh analysis"}
+          </Button>
           <Button
             size="sm"
             variant="secondary"
@@ -217,7 +239,27 @@ export function DashboardPage({
               {HELP.noScoringRunTitle}
             </p>
             <p className="mt-1">{HELP.noScoringRunBody}</p>
-            <code className="bg-surface mt-2 inline-block rounded-md px-2 py-1 text-xs">
+            <div className="mt-3 flex justify-center">
+              <Button
+                size="sm"
+                variant="primary"
+                onPress={() =>
+                  refresh.mutate(undefined, {
+                    onSuccess: () => {
+                      void queryClient.invalidateQueries({
+                        queryKey: ["ranking"],
+                      });
+                    },
+                  })
+                }
+                aria-label="Refresh analysis: re-run the scoring pipeline"
+                isDisabled={refresh.isPending}
+              >
+                <ArrowRotateRight className="size-4" />
+                {refresh.isPending ? "Starting…" : "Refresh analysis"}
+              </Button>
+            </div>
+            <code className="bg-surface mt-3 inline-block rounded-md px-2 py-1 text-xs">
               {HELP.noScoringRunCommand}
             </code>
           </EmptyState>
