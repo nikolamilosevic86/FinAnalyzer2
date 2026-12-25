@@ -15,11 +15,14 @@ export const HELP = {
     "Trailing twelve-month dividends divided by the current price, in the company's reporting currency. N/A means the company pays no dividend or the data is unavailable.",
   noScoringRunTitle: "No scoring run has been published yet.",
   noScoringRunBody:
-    "The ranking fills in automatically after the nightly data syncs and the scoring run complete. Use the Refresh analysis button to trigger them now.",
+    'Press "Refresh all data" above to fetch prices, filings and news and build the first ranking. It can take tens of minutes; companies appear here as soon as results are ready. The nightly sync also fills this in automatically.',
   noScoringRunCommand:
     'curl -X POST "http://localhost:8001/api/v1/admin/refresh?scope=scoring"',
+  noScoringRunCommandHint: "Prefer the command line?",
   refreshAnalysis:
     "Starts a background scoring run: re-syncs prices and fundamentals, then recomputes every pillar score and the composite ranking. This takes several minutes for the full universe — the table updates when the run publishes. Model estimates, not advice.",
+  pipeline:
+    "Refresh all data downloads the company universe, prices, financial statements and news, then recomputes sentiment and scores. It can take a long time (tens of minutes). The ranking fills in as results are published, so numbers shown during a run are provisional until it completes. Pause and Stop take effect after the current batch finishes, not instantly; Resume continues where it paused, while Stop ends the run early. Model estimates, not advice.",
   emptyRankingPage: "No companies on this page.",
   rankChange:
     "Change in rank versus the previous published scoring run. ▲ means the company moved up; ▼ means it moved down.",

@@ -51,8 +51,10 @@ export function OnboardingCallout() {
                     1
                   </span>
                   <span>
-                    Start with the <strong>ranked list</strong> on the Dashboard
-                    — sort and filter to build a shortlist.
+                    Press <strong>Refresh all data</strong> on the Dashboard to
+                    load the latest numbers, then use the{" "}
+                    <strong>ranked list</strong> — sort and filter to build a
+                    shortlist.
                   </span>
                 </li>
                 <li className="flex gap-3">

@@ -92,6 +92,10 @@ All jobs are idempotent (upsert-based) and safe to re-run. Full job descriptions
 | `GET /admin/providers` | Per-provider/domain status, contract-test results, circuit-breaker state |
 | `POST /admin/providers/{name}/test` | Run the contract test for one provider |
 
+### Refresh pipeline (dashboard button)
+
+`POST /api/v1/pipeline/start` (the dashboard's **Refresh all data** button) runs every stage for S&P 500 + Euro Stoxx 50 + DAX in the API process: universe (only if empty) → prices → statements → derived ratios → *provisional ranking* → news → sentiment → final ranking. Work runs in batches of 25 tickers, so the API stays responsive and the dashboard fills as rankings are published. Pause/stop act after the current batch. State is in memory (a restart resets it) and only one run is active at a time. Sentiment needs the optional `nlp` extra; without it that stage is skipped with a visible message. In a container behind a TLS-inspecting proxy the container needs the corporate CA (see below), otherwise provider calls fail per ticker and are counted as failed.
+
 ## 6. Freshness & staleness
 
 Per-domain staleness thresholds (flagged amber at 1×, red at 2×):

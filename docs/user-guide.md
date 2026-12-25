@@ -29,6 +29,8 @@ The dashboard is a ranked table of companies. Each row shows:
 
 **Freshness banner:** per-domain "as of" dates with domain-specific staleness thresholds — prices > 1 trading day, news > 24 h, analyst data > 7 days, fundamentals > 7 days, statements > 100 days (quarterly cycle) — flagged amber; > 2× threshold flagged red.
 
+**Refresh all data:** the button above the table fetches the freshest prices, financial statements, news and sentiment for every tracked company and recomputes the ranking — on a fresh install it fills everything from scratch. It runs in the background (typically tens of minutes), so you can keep browsing; the table updates by itself as results arrive, and the first ranking usually appears long before the run ends. **Pause** holds the run after the current batch and **Resume** continues; **Stop** ends it and keeps everything already loaded. While a run is in progress the ranking is provisional — it is final when the status reads "Completed". Failed individual companies are counted per stage and never block the rest.
+
 ## 3. Company dashboard
 
 Clicking any row opens the company page. Sections, top to bottom:

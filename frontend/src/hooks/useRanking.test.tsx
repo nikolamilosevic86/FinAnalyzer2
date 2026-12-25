@@ -92,4 +92,22 @@ describe("useRanking", () => {
     expect(row?.annualizedVol).toBeNull();
     expect(row?.dividendYield).toBeNull();
   });
+
+  it("keeps the previous page's data while a new page loads", async () => {
+    stubRanking([{ ...BASE_ROW, ticker: "AAPL" }]);
+    const { result, rerender } = renderHook(
+      ({ page }: { page: number }) => useRanking({ page }),
+      { wrapper, initialProps: { page: 1 } },
+    );
+    await waitFor(() => {
+      expect(result.current.data).toBeDefined();
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>(() => undefined)),
+    );
+    rerender({ page: 2 });
+    expect(result.current.data?.rows[0]?.ticker).toBe("AAPL");
+    expect(result.current.isPlaceholderData).toBe(true);
+  });
 });

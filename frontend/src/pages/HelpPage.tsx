@@ -6,6 +6,7 @@
  * glossary; every claim is hedged and the not-advice caveat is visible.
  */
 import {
+  ArrowsRotateRight,
   BookOpen,
   Briefcase,
   ChartColumn,
@@ -25,6 +26,7 @@ const SECTIONS: {
   icon: ComponentType<SVGProps<SVGSVGElement>>;
 }[] = [
   { title: "Getting started in five steps", icon: Rocket },
+  { title: "Refreshing the data", icon: ArrowsRotateRight },
   { title: "How the scoring works", icon: ChartColumn },
   { title: "Reading a company page", icon: BookOpen },
   { title: "Watchlist and portfolio candidates", icon: Star },
@@ -97,9 +99,11 @@ export function HelpPage() {
           <ol className="fa-steps">
             <li className="fa-step">
               <span>
-                <strong>Find candidates</strong> — on the Dashboard, filter by
-                universe or sector and sort by score. Click ★ on a row to add it
-                to your watchlist (stored in this browser).
+                <strong>Load the data</strong> — on a fresh install, press{" "}
+                <strong>Refresh all data</strong> at the top of the Dashboard
+                (see "Refreshing the data" below). Then, on the Dashboard,
+                filter by universe or sector and sort by score. Click ★ on a row
+                to add it to your watchlist (stored in this browser).
               </span>
             </li>
             <li className="fa-step">
@@ -131,6 +135,18 @@ export function HelpPage() {
               </span>
             </li>
           </ol>
+        </Section>
+
+        <Section title="Refreshing the data">
+          <p>{HELP.pipeline}</p>
+          <p>
+            While a run is active the panel shows a progress bar and the current
+            step; "Show details" lists every stage with how many items are done
+            and how many failed. You can keep browsing the Dashboard meanwhile —
+            it updates by itself whenever new results are published. If a run
+            fails or is stopped, the data collected so far is still shown and
+            you can start a new run at any time.
+          </p>
         </Section>
 
         <Section title="How the scoring works">

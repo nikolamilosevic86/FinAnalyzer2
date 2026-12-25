@@ -59,6 +59,16 @@ All endpoints live under `/api/v1` (except health). Interactive OpenAPI docs are
 | GET | `/api/v1/admin/providers` | Per-provider/domain status, contract-test results, circuit-breaker state |
 | POST | `/api/v1/admin/providers/{name}/test` | Run contract test for one provider (auth) |
 
+### Pipeline ("Refresh all data")
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/v1/pipeline` | Status: `state` (`idle`, `running`, `pausing`, `paused`, `stopping`, `completed`, `stopped`, `failed`), `progress` (0–1), `current_stage`, `message`, `published_runs`, per-stage `done`/`total`/`failed` |
+| POST | `/api/v1/pipeline/start` | Start the full background refresh; 202 with the status, 409 if one is already active (auth) |
+| POST | `/api/v1/pipeline/pause` | Pause after the current batch; 409 unless running (auth) |
+| POST | `/api/v1/pipeline/resume` | Resume a paused run; 409 unless paused (auth) |
+| POST | `/api/v1/pipeline/stop` | Stop after the current batch; data already stored is kept; 409 if nothing is active (auth) |
+
 ## 2. Input validation
 
 Every external input is validated at the boundary with Pydantic v2 models (types, ranges, enums):

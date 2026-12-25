@@ -4,7 +4,11 @@
  * Server state via TanStack Query (no manual useEffect fetching); the
  * typed client applies the P2.10 retry semantics (GETs retry 502/503/504).
  */
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import { fetchWithRetry } from "../api/client";
 import type { RankingResponse, RankingRow } from "../api/types";
 
@@ -91,5 +95,8 @@ export function useRanking(
       };
     },
     enabled,
+    // Keep the table on screen while a page change or a pipeline-driven
+    // refresh refetches, instead of flickering to a skeleton.
+    placeholderData: keepPreviousData,
   });
 }

@@ -108,7 +108,7 @@ podman-compose -f deploy/podman-compose.yaml up -d
 
 Then open **http://localhost:8080** (frontend), **http://localhost:8001/docs** (API docs). Postgres runs on host port **5433**.
 
-First data population: the worker runs the scheduled syncs automatically (scoring at 02:30 after the nightly syncs), or start a scope manually (`universe | prices | fundamentals | news | analysts | statements | derived | sentiment | scoring` — admin routes are mounted at `/admin`, not `/api/v1/admin`). The dashboard stays empty until a scoring run publishes, so on a fresh install run them in order:
+The fastest way to fill a fresh install is the **Refresh all data** button on the dashboard (also `POST /api/v1/pipeline/start`; pause/resume/stop via `/api/v1/pipeline/{pause,resume,stop}`): it runs every stage in the background and the ranking fills in as results are published. Otherwise the worker runs the scheduled syncs automatically (scoring at 02:30 after the nightly syncs), or start a scope manually (`universe | prices | fundamentals | news | analysts | statements | derived | sentiment | scoring` — admin routes are mounted at `/admin`, not `/api/v1/admin`). The dashboard stays empty until a scoring run publishes, so on a fresh install run them in order:
 
 ```bash
 curl -X POST "http://localhost:8001/admin/refresh?scope=universe"     # S&P 500 flags + listed US + EU names

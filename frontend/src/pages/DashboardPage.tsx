@@ -5,7 +5,13 @@
  * skeletons while loading, PanelErrorCard on failure, freshness banner,
  * CSV export of the current view.
  */
-import { ArrowDownToLine, ArrowRotateRight, Clock, Star, Database } from "@gravity-ui/icons";
+import {
+  ArrowDownToLine,
+  ArrowRotateRight,
+  Clock,
+  Star,
+  Database,
+} from "@gravity-ui/icons";
 import {
   Button,
   Card,
@@ -21,6 +27,7 @@ import { useRefreshAnalysis } from "../hooks/useRefreshAnalysis";
 import { HELP } from "../content/help";
 import { HowToRead } from "../components/charts/HowToRead";
 import { PanelErrorCard } from "../components/errors/PanelErrorCard";
+import { PipelinePanel } from "../components/dashboard/PipelinePanel";
 import { DashboardInsights } from "../components/dashboard/DashboardInsights";
 import { RankingTable } from "../components/dashboard/RankingTable";
 import { exportRankingCsvDownload } from "../components/dashboard/csv";
@@ -179,6 +186,11 @@ export function DashboardPage({
     />
   );
 
+  // The refresh control lives with the main dashboard only (not the
+  // watchlist), and is present in every non-loading branch so a fresh
+  // install can start the pipeline from the empty state.
+  const pipelinePanel = filterActive ? null : <PipelinePanel />;
+
   if (isLoading) {
     return (
       <div className="flex flex-col gap-6" aria-busy="true">
@@ -197,6 +209,7 @@ export function DashboardPage({
     return (
       <div className="flex flex-col gap-6">
         {header}
+        {pipelinePanel}
         <PanelErrorCard
           message="Couldn't load the ranking. The data service may be starting up."
           correlationId={
@@ -217,6 +230,7 @@ export function DashboardPage({
     return (
       <div className="flex flex-col gap-6">
         {header}
+        {pipelinePanel}
         <Card className="border-border/60 border p-2">
           <EmptyState icon={<Star className="size-5" />} height={220}>
             <p className="text-foreground font-medium">{emptyMessage}</p>
@@ -233,33 +247,17 @@ export function DashboardPage({
     return (
       <div className="flex flex-col gap-6">
         {header}
+        {pipelinePanel}
         <Card className="border-border/60 border p-2">
           <EmptyState icon={<Database className="size-5" />} height={220}>
             <p className="text-foreground font-medium">
               {HELP.noScoringRunTitle}
             </p>
             <p className="mt-1">{HELP.noScoringRunBody}</p>
-            <div className="mt-3 flex justify-center">
-              <Button
-                size="sm"
-                variant="primary"
-                onPress={() =>
-                  refresh.mutate(undefined, {
-                    onSuccess: () => {
-                      void queryClient.invalidateQueries({
-                        queryKey: ["ranking"],
-                      });
-                    },
-                  })
-                }
-                aria-label="Refresh analysis: re-run the scoring pipeline"
-                isDisabled={refresh.isPending}
-              >
-                <ArrowRotateRight className="size-4" />
-                {refresh.isPending ? "Starting…" : "Refresh analysis"}
-              </Button>
-            </div>
-            <code className="bg-surface mt-3 inline-block rounded-md px-2 py-1 text-xs">
+            <p className="text-muted mt-3 text-xs">
+              {HELP.noScoringRunCommandHint}
+            </p>
+            <code className="bg-surface mt-1 inline-block rounded-md px-2 py-1 text-xs">
               {HELP.noScoringRunCommand}
             </code>
           </EmptyState>
@@ -276,6 +274,7 @@ export function DashboardPage({
   return (
     <div className="flex flex-col gap-6">
       {header}
+      {pipelinePanel}
 
       <DashboardInsights rows={rows} total={data?.total ?? rows.length} />
 
