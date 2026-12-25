@@ -111,14 +111,14 @@ Then open **http://localhost:8080** (frontend), **http://localhost:8001/docs** (
 The fastest way to fill a fresh install is the **Refresh all data** button on the dashboard (also `POST /api/v1/pipeline/start`; pause/resume/stop via `/api/v1/pipeline/{pause,resume,stop}`): it runs every stage in the background and the ranking fills in as results are published. Otherwise the worker runs the scheduled syncs automatically (scoring at 02:30 after the nightly syncs), or start a scope manually (`universe | prices | fundamentals | news | analysts | statements | derived | sentiment | scoring` — admin routes are mounted at `/admin`, not `/api/v1/admin`). The dashboard stays empty until a scoring run publishes, so on a fresh install run them in order:
 
 ```bash
-curl -X POST "http://localhost:8001/admin/refresh?scope=universe"     # S&P 500 flags + listed US + EU names
-curl -X POST "http://localhost:8001/admin/refresh?scope=prices"
-curl -X POST "http://localhost:8001/admin/refresh?scope=statements"   # EDGAR annual statements
-curl -X POST "http://localhost:8001/admin/refresh?scope=derived"      # P/E, P/B, P/S, yield from statements + prices
-curl -X POST "http://localhost:8001/admin/refresh?scope=news"         # Yahoo / Finnhub headlines
-curl -X POST "http://localhost:8001/admin/refresh?scope=sentiment"    # FinBERT scoring (needs the nlp extra)
-curl -X POST "http://localhost:8001/admin/refresh?scope=scoring"      # publish the ranking
-curl "http://localhost:8001/admin/health"          # per-domain freshness + provider status
+curl -X POST "http://localhost:8001/api/v1/admin/refresh?scope=universe"     # S&P 500 flags + listed US + EU names
+curl -X POST "http://localhost:8001/api/v1/admin/refresh?scope=prices"
+curl -X POST "http://localhost:8001/api/v1/admin/refresh?scope=statements"   # EDGAR annual statements
+curl -X POST "http://localhost:8001/api/v1/admin/refresh?scope=derived"      # P/E, P/B, P/S, yield from statements + prices
+curl -X POST "http://localhost:8001/api/v1/admin/refresh?scope=news"         # Yahoo / Finnhub headlines
+curl -X POST "http://localhost:8001/api/v1/admin/refresh?scope=sentiment"    # FinBERT scoring (needs the nlp extra)
+curl -X POST "http://localhost:8001/api/v1/admin/refresh?scope=scoring"      # publish the ranking
+curl "http://localhost:8001/api/v1/admin/health"          # per-domain freshness + provider status
 ```
 
 After changing frontend/backend code, rebuild the affected image so the stack serves the new bundle (compose does **not** rebuild on `up`):
