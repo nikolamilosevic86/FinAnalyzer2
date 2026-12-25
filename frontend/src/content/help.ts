@@ -35,9 +35,12 @@ export const HELP = {
   rankChange:
     "Change in rank versus the previous published scoring run. ▲ means the company moved up; ▼ means it moved down.",
   priceChart:
-    "The line shows the adjusted close price (splits and dividends handled). Full data points are available in the table below the chart for screen readers.",
+    "The line shows the adjusted close price (splits and dividends handled). Ranges from 1 month up to 5 and 10 years are available; long ranges are thinned for display. A table of the most recent data points follows the chart for screen readers.",
   priceChartCompany:
-    "The line shows the adjusted close (splits and dividends handled); SMA50/SMA200 are 50- and 200-day moving averages of that close. Toggle the sentiment overlay to see daily news sentiment on the same timeline.",
+    "The line shows the adjusted close — prices are adjusted for splits and dividends, so long-range returns are comparable. SMA50/SMA200 are 50- and 200-day moving averages of that close. Choose 1M to 10Y; 5Y and 10Y load the longer history on demand and are thinned for display. Toggle the sentiment overlay to see daily news sentiment on the same timeline.",
+  priceHistoryPartial: "Showing the {span} of history available so far",
+  priceTableCapped:
+    "Table shows the most recent {count} trading days of the selected range.",
   csvExport:
     "Downloads exactly what you see: the current filters, sort order, and visible columns.",
   sentimentChart:

@@ -42,7 +42,7 @@ _DB_SESSION = Depends(get_db_session)
 
 # Bounded price window (working agreement §2: bounded inputs).
 _MIN_PRICE_DAYS = 1
-_MAX_PRICE_DAYS = 365
+_MAX_PRICE_DAYS = 3650
 # Insider summary window (design §4.3 section 7: six-month net).
 _INSIDER_WINDOW_DAYS = 183  # ~6 months
 

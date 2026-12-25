@@ -25,7 +25,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
-from app.ingestion.base import DataProvider, NoDataError, ProviderError, RateLimitError
+from app.ingestion.base import (
+    PRICE_PERIODS,
+    DataProvider,
+    NoDataError,
+    ProviderError,
+    RateLimitError,
+)
 from app.ingestion.ratelimit import RateLimiter
 
 _BASE_URL = "https://query1.finance.yahoo.com"
@@ -234,8 +240,8 @@ class YahooChartProvider(DataProvider):
             raise NoDataError(f"{self.name}: all bars lack a close for {symbol}")
         return rows
 
-    async def get_prices(self, ticker: str) -> list[dict[str, Any]]:
-        """Return one year of daily OHLCV bars for ``ticker``.
+    async def get_prices(self, ticker: str, period: str = _PRICE_RANGE) -> list[dict[str, Any]]:
+        """Return daily OHLCV bars for ``ticker`` (default one year; ``period`` up to 10y/max).
 
         Row shape matches :meth:`YFinanceProvider.get_prices`: ``ticker``,
         ``date`` (ISO, local trading date of the listing's exchange),
@@ -255,7 +261,9 @@ class YahooChartProvider(DataProvider):
             NoDataError: Unknown symbol or no usable bars.
             ProviderError: Transport failure or malformed payload.
         """
-        result = await self._fetch_chart(ticker.upper(), _PRICE_RANGE)
+        if period not in PRICE_PERIODS:
+            raise ProviderError(f"{self.name}: unsupported period {period!r}")
+        result = await self._fetch_chart(ticker.upper(), period)
         return self._parse_bars(result, ticker)
 
     async def get_dividends(self, ticker: str) -> list[dict[str, Any]]:

@@ -8,7 +8,7 @@ no-op for already-stored (ticker, date) bars.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Protocol
 
@@ -22,6 +22,10 @@ from app.indicators import PricePoint, annualized_volatility, momentum, sma
 from app.ingestion.base import NoDataError, ProviderError
 
 logger = get_logger(__name__)
+
+# Indicators (52-week range, SMA200, 12m momentum, 1y vol) look back one year; a
+# long backfill must not stretch them.
+INDICATOR_WINDOW_DAYS = 366
 
 
 # A provider able to serve daily prices (structural subset of DataProvider).
@@ -53,6 +57,8 @@ async def sync_prices(
     session: AsyncSession,
     provider: PriceProvider,
     tickers: list[str],
+    *,
+    period: str = "1y",
 ) -> SyncResult:
     """Sync daily prices for ``tickers`` and compute derived indicators.
 
@@ -60,6 +66,8 @@ async def sync_prices(
         session: Active async database session.
         provider: Price provider (usually a ProviderChain).
         tickers: Tickers to sync; unknown tickers are reported as failed.
+        period: History window to request (``1y`` daily sync, ``10y`` backfill).
+            Indicators always use only the trailing :data:`INDICATOR_WINDOW_DAYS`.
 
     Returns:
         A :class:`SyncResult` with per-ticker outcomes and indicators.
@@ -71,7 +79,11 @@ async def sync_prices(
             result.failed[ticker] = "unknown ticker (no company row)"
             continue
         try:
-            rows = await provider.get_prices(ticker)
+            rows = (
+                await provider.get_prices(ticker)
+                if period == "1y"
+                else await provider.get_prices(ticker, period)  # type: ignore[call-arg]
+            )
         except NoDataError as exc:
             result.failed[ticker] = f"no data: {exc}"
             continue
@@ -202,6 +214,14 @@ def _compute_indicators(rows: list[dict[str, Any]]) -> dict[str, Any]:
     series: list[PricePoint] = []
     highs: list[Decimal] = []
     lows: list[Decimal] = []
+    dated = [str(row["date"]) for row in rows if row.get("date")]
+    if dated:
+        cutoff = date.fromisoformat(max(dated)) - timedelta(days=INDICATOR_WINDOW_DAYS)
+        rows = [
+            row
+            for row in rows
+            if row.get("date") and date.fromisoformat(str(row["date"])) >= cutoff
+        ]
     for row in rows:
         close = _finite(row.get("close"))
         if close is None:

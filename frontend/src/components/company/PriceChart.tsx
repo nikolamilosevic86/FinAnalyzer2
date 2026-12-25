@@ -21,10 +21,11 @@ import {
   YAxis,
 } from "recharts";
 import { PanelErrorCard } from "../errors/PanelErrorCard";
-import { useCompanyPrices } from "../../hooks/useCompany";
+import { useCompanyPrices, type PriceWindow } from "../../hooks/useCompany";
 import { useSentimentSeries } from "../../hooks/useNews";
 import { HELP } from "../../content/help";
 import { smaSeries } from "../../lib/sma";
+import { lttbDownsample } from "../charts/downsample";
 import {
   formatCurrency,
   formatDeltaPercent,
@@ -56,17 +57,49 @@ type SeriesRow = {
   sentiment: number | null;
 };
 
-type Range = "1M" | "3M" | "6M" | "1Y";
+type Range = "1M" | "3M" | "6M" | "1Y" | "5Y" | "10Y";
 const RANGE_DAYS: Record<Range, number> = {
   "1M": 31,
   "3M": 92,
   "6M": 183,
   "1Y": 366,
+  "5Y": 1826,
+  "10Y": 3653,
+};
+/** Smallest API window that covers each range (short ranges share 1Y). */
+const FETCH_DAYS: Record<Range, PriceWindow> = {
+  "1M": 365,
+  "3M": 365,
+  "6M": 365,
+  "1Y": 365,
+  "5Y": 1825,
+  "10Y": 3650,
 };
 const RANGES = (Object.keys(RANGE_DAYS) as Range[]).map((value) => ({
   value,
   label: value,
 }));
+/** Most points handed to the chart; longer series are LTTB-thinned. */
+const MAX_CHART_POINTS = 700;
+/** Most rows in the screen-reader table. */
+const MAX_TABLE_ROWS = 250;
+/** Ranges at or beyond this many days label the x-axis with the year. */
+const YEAR_TICK_MIN_DAYS = 1800;
+/** Data spanning less than this share of the range counts as partial. */
+const FULL_COVERAGE_SHARE = 0.95;
+const MS_PER_DAY = 86_400_000;
+const DAYS_PER_MONTH = 30.44;
+const DAYS_PER_YEAR = 365.25;
+
+/** Human-readable length of a history span ("4 months", "2.2 years"). */
+function describeSpan(days: number): string {
+  if (days < DAYS_PER_YEAR) {
+    const months = Math.max(1, Math.round(days / DAYS_PER_MONTH));
+    return `${months} ${months === 1 ? "month" : "months"}`;
+  }
+  const years = Math.round((days / DAYS_PER_YEAR) * 10) / 10;
+  return `${years} ${years === 1 ? "year" : "years"}`;
+}
 
 function compactVolume(value: number): string {
   return new Intl.NumberFormat("en-US", {
@@ -81,7 +114,7 @@ function compactVolume(value: number): string {
 export function PriceChart({ ticker, currency }: PriceChartProps) {
   const [showSentiment, setShowSentiment] = useState(false);
   const [range, setRange] = useState<Range>("1Y");
-  const prices = useCompanyPrices(ticker, 365);
+  const prices = useCompanyPrices(ticker, FETCH_DAYS[range]);
   const sentiment = useSentimentSeries(ticker, 365);
   const animate = !prefersReducedMotion();
 
@@ -116,6 +149,12 @@ export function PriceChart({ ticker, currency }: PriceChartProps) {
     return sliced.length >= 2 ? sliced : rows;
   }, [rows, range]);
 
+  const chartData = useMemo(
+    () => lttbDownsample(visible, MAX_CHART_POINTS, "close"),
+    [visible],
+  );
+  const tableRows = useMemo(() => visible.slice(-MAX_TABLE_ROWS), [visible]);
+
   if (prices.isError) {
     return (
       <PanelErrorCard
@@ -133,7 +172,17 @@ export function PriceChart({ ticker, currency }: PriceChartProps) {
   const changePct = first && last && first.close ? change / first.close : 0;
   const up = change >= 0;
   const stroke = up ? "var(--success)" : "var(--danger)";
-  const maxVolume = Math.max(1, ...visible.map((r) => r.volume));
+  const maxVolume = Math.max(1, ...chartData.map((r) => r.volume));
+  const spanDays =
+    rows.length >= 2 && rows[0] && rows.at(-1)
+      ? (Date.parse(rows.at(-1)?.date ?? "") - Date.parse(rows[0].date)) /
+        MS_PER_DAY
+      : 0;
+  const isPartial =
+    !prices.isPlaceholderData &&
+    rows.length > 0 &&
+    Number.isFinite(spanDays) &&
+    spanDays < RANGE_DAYS[range] * FULL_COVERAGE_SHARE;
 
   return (
     <section aria-label={`Price history for ${ticker}`} className="h-full">
@@ -190,11 +239,12 @@ export function PriceChart({ ticker, currency }: PriceChartProps) {
               aria-label={`Adjusted close price for ${ticker} with 50- and 200-day moving averages${
                 showSentiment ? " and daily sentiment overlay" : ""
               }`}
+              data-points={chartData.length}
               className="h-72 w-full"
             >
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart
-                  data={visible}
+                  data={chartData}
                   margin={{
                     top: 8,
                     right: showSentiment ? 0 : 8,
@@ -223,6 +273,10 @@ export function PriceChart({ ticker, currency }: PriceChartProps) {
                       formatIsoDate(d, {
                         month: "short",
                         day: range === "1M" ? "numeric" : undefined,
+                        year:
+                          RANGE_DAYS[range] >= YEAR_TICK_MIN_DAYS
+                            ? "numeric"
+                            : undefined,
                       })
                     }
                   />
@@ -360,8 +414,20 @@ export function PriceChart({ ticker, currency }: PriceChartProps) {
                 </span>
               )}
             </div>
+            {isPartial && (
+              <p className="text-muted mt-2 text-xs">
+                {HELP.priceHistoryPartial.replace(
+                  "{span}",
+                  describeSpan(spanDays),
+                )}
+              </p>
+            )}
             <table className="sr-only">
-              <caption>Daily prices for {ticker}.</caption>
+              <caption>
+                Daily prices for {ticker}.
+                {visible.length > MAX_TABLE_ROWS &&
+                  ` ${HELP.priceTableCapped.replace("{count}", String(MAX_TABLE_ROWS))}`}
+              </caption>
               <thead>
                 <tr>
                   <th scope="col">Date</th>
@@ -372,7 +438,7 @@ export function PriceChart({ ticker, currency }: PriceChartProps) {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => (
+                {tableRows.map((row) => (
                   <tr key={row.date}>
                     <td>{row.date}</td>
                     <td>{row.close.toFixed(2)}</td>

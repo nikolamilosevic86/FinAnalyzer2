@@ -24,7 +24,13 @@ from typing import Any, TypeVar
 import yfinance as yf
 from yfinance.exceptions import YFRateLimitError
 
-from app.ingestion.base import DataProvider, NoDataError, ProviderError, RateLimitError
+from app.ingestion.base import (
+    PRICE_PERIODS,
+    DataProvider,
+    NoDataError,
+    ProviderError,
+    RateLimitError,
+)
 from app.ingestion.ratelimit import RateLimiter
 
 _T = TypeVar("_T")
@@ -124,8 +130,8 @@ class YFinanceProvider(DataProvider):
             message = f"{self.name}: {type(exc).__name__} fetching {ticker}"
             raise ProviderError(message) from exc
 
-    async def get_prices(self, ticker: str) -> list[dict[str, Any]]:
-        """Return daily OHLCV bars for ``ticker``.
+    async def get_prices(self, ticker: str, period: str = "1y") -> list[dict[str, Any]]:
+        """Return daily OHLCV bars for ``ticker`` (default one year; ``period`` up to 10y/max).
 
         Rows with NaN prices (Yahoo emits them for the current incomplete
         trading day on non-US listings) are dropped — a NaN bar is not data
@@ -136,11 +142,13 @@ class YFinanceProvider(DataProvider):
             RateLimitError: Yahoo rate-limited the request.
             ProviderError: Any other yfinance/network/parse failure.
         """
-        return await self._run(ticker, lambda: self._fetch_prices(ticker))
+        if period not in PRICE_PERIODS:
+            raise ProviderError(f"{self.name}: unsupported period {period!r}")
+        return await self._run(ticker, lambda: self._fetch_prices(ticker, period))
 
-    def _fetch_prices(self, ticker: str) -> list[dict[str, Any]]:
+    def _fetch_prices(self, ticker: str, period: str) -> list[dict[str, Any]]:
         """Blocking body of :meth:`get_prices` (runs in a worker thread)."""
-        frame = self._ticker(ticker).history(period="1y", interval="1d")
+        frame = self._ticker(ticker).history(period=period, interval="1d")
         if frame is None or frame.empty:
             raise NoDataError(f"yfinance: empty price frame for {ticker}")
         prices: list[dict[str, Any]] = []

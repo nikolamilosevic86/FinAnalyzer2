@@ -151,8 +151,9 @@ def test_prices_range_bounded(client: TestClient, db_session: AsyncSession) -> N
     assert ok.status_code == 200
     assert ok.json()["ticker"] == "AAPL"
     assert len(ok.json()["bars"]) == 10
+    assert client.get("/api/v1/company/AAPL/prices", params={"days": 3650}).status_code == 200
 
-    for bad in (0, -1, 366, 10000):
+    for bad in (0, -1, 3651, 10000):
         response = client.get("/api/v1/company/AAPL/prices", params={"days": bad})
         assert response.status_code == 422, f"days={bad} should be rejected"
 

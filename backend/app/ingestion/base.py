@@ -20,6 +20,11 @@ __all__ = [
 ]
 
 
+# History windows accepted by price providers (validated; never free text).
+PRICE_PERIODS = frozenset({"1y", "5y", "10y", "max"})
+DEFAULT_PRICE_PERIOD = "1y"
+
+
 class ProviderError(Exception):
     """Base class for provider failures.
 
@@ -59,8 +64,8 @@ class DataProvider:
         """Return the tracked universe (ticker, name, exchange, sector, currency)."""
         raise NoDataError(f"{self.name} does not cover the universe domain")
 
-    async def get_prices(self, ticker: str) -> list[dict[str, Any]]:
-        """Return daily OHLCV bars for ``ticker``."""
+    async def get_prices(self, ticker: str, period: str = "1y") -> list[dict[str, Any]]:
+        """Return daily OHLCV bars for ``ticker`` over ``period`` (one of :data:`PRICE_PERIODS`)."""
         raise NoDataError(f"{self.name} does not cover prices for {ticker}")
 
     async def get_fundamentals(self, ticker: str) -> dict[str, Any]:

@@ -24,7 +24,7 @@ All endpoints live under `/api/v1` (except health). Interactive OpenAPI docs are
 | Method | Path | Description |
 |---|---|---|
 | GET | `/company/{ticker}` | Profile, fundamentals, price meta |
-| GET | `/company/{ticker}/prices?range=1y` | OHLCV series |
+| GET | `/company/{ticker}/prices?days=365` | Daily OHLCV series, `days` 1–3650 (up to 10 years of history), oldest first |
 | GET | `/company/{ticker}/financials` | Annual statement history (revenue, net income, margins, EPS, assets, equity, debt, cash flow — oldest → newest; null = N/A, `reason` when empty) |
 | GET | `/company/{ticker}/news?limit=&window=` | News + sentiment + aspects |
 | GET | `/company/{ticker}/sentiment-series?window=90d` | Daily sentiment aggregates |

@@ -26,13 +26,14 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
-from app.db.models import Company
+from app.db.models import Company, PriceDaily
 from app.pipeline.controller import PipelineStopped, RunContext
 from app.sync.derived_fundamentals import derive_fundamentals
 from app.sync.fundamentals import sync_statements
@@ -61,6 +62,11 @@ STAGES: list[tuple[str, str]] = [
     ("sentiment", "News sentiment"),
     ("scoring", "Scoring & ranking"),
 ]
+
+# A ticker whose oldest stored bar is at least this old already has its backfill.
+DEEP_HISTORY_DAYS = 2000
+BACKFILL_PERIOD = "10y"
+DAILY_PERIOD = "1y"
 
 _EDGAR = "edgar"
 _YAHOO_STATEMENTS = "yahoo_statements"
@@ -100,6 +106,7 @@ class _Shared:
     eu: set[str] = field(default_factory=set)
     late: set[str] = field(default_factory=set)
     derive_failed: set[str] = field(default_factory=set)
+    deep: set[str] = field(default_factory=set)
 
     def progress(self, name: str, done: int, total: int, failed: int) -> None:
         """Record stage progress and refresh the human-readable summary."""
@@ -162,6 +169,33 @@ async def _europe_tickers(shared: _Shared) -> set[str]:
     return found | shared.deps.eu_tickers
 
 
+async def _deep_history_tickers(shared: _Shared) -> set[str]:
+    """Tickers whose stored price history already reaches back far enough."""
+    cutoff = date.today() - timedelta(days=DEEP_HISTORY_DAYS)
+
+    async def work(session: AsyncSession) -> set[str]:
+        rows = await session.execute(
+            select(PriceDaily.ticker)
+            .group_by(PriceDaily.ticker)
+            .having(func.min(PriceDaily.date) <= cutoff)
+        )
+        return set(rows.scalars())
+
+    found: set[str] = await shared.with_session(work)
+    return found
+
+
+def _prices_fetch(shared: _Shared) -> FetchFn:
+    """Daily update for companies with deep history, a 10-year backfill for the rest."""
+    provider = shared.deps.price_provider
+
+    async def fetch(ticker: str) -> Any:
+        period = DAILY_PERIOD if ticker in shared.deep else BACKFILL_PERIOD
+        return await provider.get_prices(ticker, period)
+
+    return fetch
+
+
 FetchFn = Callable[[str], Awaitable[Any]]
 ApplyFn = Callable[[AsyncSession, list[str], dict[str, Any]], Awaitable[tuple[int, int]]]
 
@@ -201,8 +235,15 @@ async def _fetch_lane(  # noqa: PLR0913 - one cohesive lane description
         results = await prefetch(
             fetch, batch, concurrency=concurrency, attempts=attempts, base_delay=deps.base_delay
         )
-        _ok, bad = await _store(shared, apply, batch, results)
-        retry.extend(ticker for ticker in batch if is_transient(results[ticker]))
+        try:
+            _ok, bad = await _store(shared, apply, batch, results)
+        except (PipelineStopped, asyncio.CancelledError):
+            raise
+        except Exception as exc:  # noqa: BLE001 - a bad write loses one batch, not the lane
+            logger.error("pipeline_batch_store_failed", lane=name, size=len(batch), error=str(exc))
+            _ok, bad = 0, len(batch)
+        else:
+            retry.extend(ticker for ticker in batch if is_transient(results[ticker]))
         done += len(batch)
         failed += bad
         shared.progress(name, done, total, failed)
@@ -436,6 +477,7 @@ def make_runner(
 
         tickers = await _core_tickers(shared)
         shared.eu = await _europe_tickers(shared)
+        shared.deep = await _deep_history_tickers(shared)
         # One ordering for every lane keeps batch i comparable across lanes
         # (derived waits for batch i of prices *and* statements). US names first:
         # they have the richest data, so the first ranking is useful early.
@@ -463,7 +505,7 @@ def make_runner(
             shared,
             "prices",
             tickers,
-            fetch=deps.price_provider.get_prices,
+            fetch=_prices_fetch(shared),
             apply=_prices_apply(deps),
             concurrency=deps.prices_concurrency,
             attempts=3,

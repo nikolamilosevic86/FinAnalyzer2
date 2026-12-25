@@ -230,3 +230,39 @@ async def test_volume_above_int32_range_is_stored(db_session: AsyncSession) -> N
     assert result.failed == {}
     stored = await db_session.scalar(select(PriceDaily.volume).where(PriceDaily.ticker == "RWAX"))
     assert stored == 2_307_462_300
+
+
+async def test_indicators_use_only_the_trailing_year_of_a_long_history(
+    db_session: AsyncSession,
+) -> None:
+    """52-week high/low must not see the 10-year backfill."""
+    from datetime import date, timedelta
+
+    class LongHistory:
+        name = "long"
+
+        async def get_prices(self, ticker: str, period: str = "1y") -> list[dict[str, Any]]:
+            last = date(2026, 12, 18)
+            rows = []
+            for offset in range(2500):
+                price = Decimal("500") if offset > 2000 else Decimal("10")
+                rows.append(
+                    {
+                        "ticker": ticker,
+                        "date": (last - timedelta(days=2500 - offset)).isoformat(),
+                        "open": price,
+                        "high": price + 1,
+                        "low": price - 1,
+                        "close": price,
+                        "adj_close": price,
+                        "volume": 1,
+                    }
+                )
+            return rows
+
+    await _seed_companies(db_session, ["AAPL"])
+    result = await sync_prices(db_session, LongHistory(), ["AAPL"])
+
+    indicators = result.indicators["AAPL"]
+    assert indicators["low_52w"] == Decimal("499")
+    assert indicators["high_52w"] == Decimal("501")

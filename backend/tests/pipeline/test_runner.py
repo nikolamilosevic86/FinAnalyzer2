@@ -27,9 +27,11 @@ class FakePrices:
 
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self.periods: dict[str, str] = {}
 
-    async def get_prices(self, ticker: str) -> list[dict[str, Any]]:
+    async def get_prices(self, ticker: str, period: str = "1y") -> list[dict[str, Any]]:
         self.calls.append(ticker)
+        self.periods[ticker] = period
         if ticker == "BAD":
             raise NoDataError("no data")
         return [
@@ -259,9 +261,9 @@ async def test_stop_between_batches_halts_remaining_stages(db_session: AsyncSess
     )
     original = prices.get_prices
 
-    async def stopping(ticker: str) -> list[dict[str, Any]]:
+    async def stopping(ticker: str, period: str = "1y") -> list[dict[str, Any]]:
         controller.stop()
-        return await original(ticker)
+        return await original(ticker, period)
 
     prices.get_prices = stopping  # type: ignore[method-assign]
 
@@ -296,10 +298,10 @@ async def test_prices_and_news_download_concurrently(db_session: AsyncSession) -
     recorder, prices, news = Recorder(), FakePrices(), FakeNews()
     original_prices, original_news = prices.get_prices, news.get_news
 
-    async def gated_prices(ticker: str) -> list[dict[str, Any]]:
+    async def gated_prices(ticker: str, period: str = "1y") -> list[dict[str, Any]]:
         prices_started.set()
         await asyncio.wait_for(news_started.wait(), timeout=5)
-        return await original_prices(ticker)
+        return await original_prices(ticker, period)
 
     async def gated_news(ticker: str, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
         news_started.set()
@@ -324,11 +326,11 @@ async def test_transient_price_failure_is_retried_not_counted_failed(
     original = prices.get_prices
     attempts: dict[str, int] = {}
 
-    async def flaky(ticker: str) -> list[dict[str, Any]]:
+    async def flaky(ticker: str, period: str = "1y") -> list[dict[str, Any]]:
         attempts[ticker] = attempts.get(ticker, 0) + 1
         if ticker == "AAA" and attempts[ticker] == 1:
             raise ProviderError("timeout")
-        return await original(ticker)
+        return await original(ticker, period)
 
     prices.get_prices = flaky  # type: ignore[method-assign]
     controller = PipelineController(
@@ -397,3 +399,85 @@ async def test_a_crashing_stage_is_marked_failed_and_the_run_continues(
     assert status.state is PipelineState.COMPLETED
     assert _stage(status, "sentiment").status == "failed"
     assert _stage(status, "scoring").status == "done"
+
+
+async def _seed_history(session: AsyncSession, ticker: str, first_day: Any) -> None:
+    from app.db.models import PriceDaily
+
+    value = Decimal("1")
+    session.add(
+        PriceDaily(
+            ticker=ticker,
+            date=first_day,
+            open=value,
+            high=value,
+            low=value,
+            close=value,
+            adj_close=value,
+            volume=1,
+        )
+    )
+    await session.commit()
+
+
+async def test_companies_without_deep_history_are_backfilled_with_ten_years(
+    db_session: AsyncSession,
+) -> None:
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news))
+    )
+
+    await _run_to_end(controller)
+
+    assert set(prices.periods.values()) == {"10y"}
+    assert sorted(prices.periods) == ["AAA", "BAD", "BBB", "DDD", "EEE"]
+
+
+async def test_companies_with_deep_history_only_get_the_daily_update(
+    db_session: AsyncSession,
+) -> None:
+    from datetime import date, timedelta
+
+    for ticker in ("AAA", "BBB"):
+        db_session.add(Company(ticker=ticker, name=ticker, currency="USD", is_sp500=True))
+    await db_session.commit()
+    await _seed_history(db_session, "AAA", date.today() - timedelta(days=3000))
+    await _seed_history(db_session, "BBB", date.today() - timedelta(days=100))
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news))
+    )
+
+    await _run_to_end(controller)
+
+    assert prices.periods == {"AAA": "1y", "BBB": "10y"}
+
+
+async def test_a_failing_batch_write_fails_only_that_batch_not_the_lane(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.pipeline import runner as runner_module
+
+    original = runner_module.sync_prices
+    calls = {"n": 0}
+
+    async def flaky_sync(*args: Any, **kwargs: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("integer out of range")
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(runner_module, "sync_prices", flaky_sync)
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news))
+    )
+
+    status = await _run_to_end(controller)
+    stage = _stage(status, "prices")
+
+    assert status.state is PipelineState.COMPLETED
+    assert stage.status == "done"
+    assert stage.done == 5
+    assert stage.failed >= 2  # the whole first batch (2 tickers) is counted failed

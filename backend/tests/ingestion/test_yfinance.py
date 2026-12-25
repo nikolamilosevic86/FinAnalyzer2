@@ -25,7 +25,10 @@ class FakeTicker:
         self._history = history
 
     def history(self, period: str = "1y", interval: str = "1d") -> pd.DataFrame:
+        self.periods.append(period)
         return self._history
+
+    periods: list[str] = []
 
 
 def _price_frame() -> pd.DataFrame:
@@ -242,3 +245,14 @@ async def test_dividend_yield_omitted_when_only_percent_field_present() -> None:
     provider = _provider(FakeTicker(info | {"dividendYield": 0.41}, _price_frame()))
     fundamentals = await provider.get_fundamentals("NVDA")
     assert "dividend_yield" not in fundamentals
+
+
+async def test_prices_pass_the_requested_period_to_yfinance() -> None:
+    ticker = FakeTicker(_info(), _price_frame())
+    ticker.periods = []
+    provider = _provider(ticker)
+
+    await provider.get_prices("NVDA")
+    await provider.get_prices("NVDA", period="10y")
+
+    assert ticker.periods == ["1y", "10y"]

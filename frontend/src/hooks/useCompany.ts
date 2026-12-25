@@ -19,7 +19,8 @@ import type {
 } from "../api/company";
 
 /** Bounded price-window values the API accepts (days). */
-export const PRICE_WINDOWS = [30, 90, 365] as const;
+/** 1825 = 5 years, 3650 = 10 years of daily history. */
+export const PRICE_WINDOWS = [30, 90, 365, 1825, 3650] as const;
 export type PriceWindow = (typeof PRICE_WINDOWS)[number];
 
 function encoded(ticker: string): string {
@@ -39,13 +40,18 @@ export function useCompany(ticker: string): UseQueryResult<CompanyResponse> {
   });
 }
 
-/** Fetch daily OHLCV bars for the price chart. */
+/**
+ * Fetch daily OHLCV bars for the price chart. The previous window's data
+ * (same ticker only) stays on screen while a longer window loads.
+ */
 export function useCompanyPrices(
   ticker: string,
   days: PriceWindow = 365,
 ): UseQueryResult<PricesResponse> {
   return useQuery({
     queryKey: ["company-prices", ticker, days],
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === ticker ? previous : undefined,
     queryFn: async () => {
       const response = await fetchWithRetry(
         `/api/v1/company/${encoded(ticker)}/prices?days=${days}`,

@@ -319,3 +319,22 @@ async def test_dividends_malformed_events_raise_provider_error() -> None:
     payload["chart"]["result"][0]["events"]["dividends"] = [0.51]
     with pytest.raises(ProviderError, match="dividend"):
         await _provider(_respond(payload)).get_dividends("KO")
+
+
+async def test_prices_default_to_one_year_and_accept_a_longer_period() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.params["range"])
+        return httpx.Response(200, json=_chart())
+
+    provider = _provider(handler)
+    await provider.get_prices("NVDA")
+    await provider.get_prices("NVDA", period="10y")
+
+    assert seen == ["1y", "10y"]
+
+
+async def test_prices_reject_an_unsupported_period() -> None:
+    with pytest.raises(ProviderError):
+        await _provider(_respond(_chart())).get_prices("NVDA", period="1; drop table")

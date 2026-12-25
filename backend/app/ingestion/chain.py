@@ -120,9 +120,10 @@ class ProviderChain:
         """Fetch the universe via the first healthy provider."""
         return cast("list[dict[str, Any]]", await self._call("get_universe", ()))
 
-    async def get_prices(self, ticker: str) -> list[dict[str, Any]]:
-        """Fetch daily prices via the first healthy provider."""
-        return cast("list[dict[str, Any]]", await self._call("get_prices", (ticker,)))
+    async def get_prices(self, ticker: str, period: str = "1y") -> list[dict[str, Any]]:
+        """Fetch daily prices (default one year) via the first healthy provider."""
+        args = (ticker,) if period == "1y" else (ticker, period)
+        return cast("list[dict[str, Any]]", await self._call("get_prices", args))
 
     async def get_fundamentals(self, ticker: str) -> dict[str, Any]:
         """Fetch fundamentals via the first healthy provider."""
