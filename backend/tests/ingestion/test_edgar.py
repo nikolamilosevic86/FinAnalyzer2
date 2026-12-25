@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 from typing import Any
@@ -379,3 +380,53 @@ async def test_equity_and_eps_fall_back_per_period_not_per_company() -> None:
     values = _values(rows)
     assert values["StockholdersEquity"] == 55.0
     assert values["EarningsPerShareDiluted"] == 2.5
+
+
+async def test_cover_page_share_count_does_not_split_the_fiscal_year() -> None:
+    """The cover date follows year-end; every row of one fiscal year keeps one period_end."""
+    rows = await _statements_for(
+        {
+            "NetIncomeLoss": _concept("USD", _fy_obs("2025-12-31", 90.0, start="2025-01-01")),
+            "StockholdersEquity": _concept("USD", _fy_obs("2025-12-31", 500.0)),
+        },
+        dei={
+            "EntityCommonStockSharesOutstanding": _concept(
+                "shares", _fy_obs("2026-02-10", 1_000.0, filed="2026-02-20")
+            )
+        },
+    )
+
+    fy2025 = [row for row in rows if row["period"] == "FY2025"]
+
+    assert {row["period_end"] for row in fy2025} == {"2025-12-31"}
+    assert _values(rows)["CommonStockSharesOutstanding"] == 1_000.0
+
+
+async def test_unknown_company_facts_are_no_data_not_a_retried_provider_error() -> None:
+    """EDGAR answers 404 for filers without XBRL facts: a definitive answer, never retried."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "companyfacts" in str(request.url):
+            return httpx.Response(404, text="not found")
+        return httpx.Response(200, json=COMPANY_TICKERS)
+
+    provider = EdgarProvider(client=_transport(handler))
+
+    with pytest.raises(NoDataError):
+        await provider.get_statements("NVDA")
+
+
+async def test_concurrent_first_lookups_download_the_ticker_file_once() -> None:
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if "companyfacts" in str(request.url):
+            return httpx.Response(404, text="not found")
+        return httpx.Response(200, json=COMPANY_TICKERS)
+
+    provider = EdgarProvider(client=_transport(handler))
+
+    await asyncio.gather(*(provider._cik_for("NVDA") for _ in range(8)))
+
+    assert paths.count("/files/company_tickers.json") == 1

@@ -38,6 +38,7 @@ export function PipelinePanel() {
     <Card
       className="border-border/60 w-full gap-3 border p-4"
       aria-label="Data refresh"
+      role="region"
     >
       <div className="flex flex-wrap items-center gap-2">
         {isActive ? (

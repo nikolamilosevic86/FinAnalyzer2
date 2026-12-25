@@ -108,3 +108,25 @@ async def test_scoring_uses_model_outputs_after_user_override(db_session: AsyncS
     await save_settings(db_session, MlSettings(enabled=True, override_gate=True))
 
     assert await _ml_probabilities(db_session) == {"AAA": {"random_forest": 0.7}}
+
+
+async def test_scoring_ignores_predictions_of_an_older_model_version(
+    db_session: AsyncSession,
+) -> None:
+    """A ticker the newest model could not score must not keep an older model's probability."""
+    await _seed_output(db_session)
+    db_session.add(Company(ticker="BBB", name="BBB", currency="USD"))
+    db_session.add(
+        ModelOutput(
+            ticker="BBB",
+            model_name="random_forest",
+            model_version="newer",
+            run_at=datetime(2026, 12, 26, tzinfo=UTC),
+            probability=Decimal("0.4"),
+            label="HOLD",
+            features_json={},
+        )
+    )
+    await db_session.commit()
+
+    assert await _ml_probabilities(db_session) == {"BBB": {"random_forest": 0.4}}

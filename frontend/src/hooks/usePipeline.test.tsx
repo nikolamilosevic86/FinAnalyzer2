@@ -201,6 +201,7 @@ describe("usePipeline", () => {
       client.setQueryData(["company", "AAPL"], { ticker: "AAPL" });
       client.setQueryData(["company-prices", "AAPL", 365], []);
       client.setQueryData(["portfolio-list"], []);
+      client.setQueryData(["ml"], { effective: true });
       return renderHook(() => usePipeline(), { wrapper });
     }
 
@@ -223,6 +224,7 @@ describe("usePipeline", () => {
       expect(isInvalidated(["ranking", { page: 1 }])).toBe(true);
       expect(isInvalidated(["company", "AAPL"])).toBe(true);
       expect(isInvalidated(["company-prices", "AAPL", 365])).toBe(true);
+      expect(isInvalidated(["ml"])).toBe(true); // the full run retrains the model
       expect(isInvalidated(["portfolio-list"])).toBe(false);
     });
 

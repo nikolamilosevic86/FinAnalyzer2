@@ -157,12 +157,20 @@ async def _ml_probabilities(session: AsyncSession) -> dict[str, dict[str, float]
     if not (await load_gate_state(session)).in_use:
         return {}
     rows = await session.execute(
-        select(ModelOutput.ticker, ModelOutput.model_name, ModelOutput.probability).order_by(
-            ModelOutput.run_at.desc()
-        )
+        select(
+            ModelOutput.ticker,
+            ModelOutput.model_name,
+            ModelOutput.model_version,
+            ModelOutput.probability,
+        ).order_by(ModelOutput.run_at.desc())
     )
+    # Only the newest version of each model counts: a ticker the latest training could
+    # not score must not keep an older (possibly gate-failing) model's prediction.
+    newest_version: dict[str, str] = {}
     result: dict[str, dict[str, float]] = defaultdict(dict)
-    for ticker, model, probability in rows:
+    for ticker, model, version, probability in rows:
+        if newest_version.setdefault(model, version) != version:
+            continue
         if probability is not None:
             result[ticker].setdefault(model, float(probability))
     return result

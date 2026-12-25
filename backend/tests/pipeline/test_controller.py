@@ -243,3 +243,15 @@ async def test_pause_holds_every_concurrent_task_at_its_checkpoint() -> None:
     assert ticks == frozen
     controller.resume()
     await _wait_for(controller, PipelineState.COMPLETED)
+
+
+async def test_stop_before_the_task_first_runs_still_ends_stopped() -> None:
+    """A task cancelled before its first step never enters ``_run``; state must not stick."""
+    controller = PipelineController(_quick_runner)
+    controller.start()
+
+    controller.stop()
+
+    await _wait_for(controller, PipelineState.STOPPED)
+    controller.start()  # a new run is possible afterwards
+    await _wait_for(controller, PipelineState.COMPLETED)

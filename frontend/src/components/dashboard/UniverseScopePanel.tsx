@@ -22,6 +22,7 @@ export function UniverseScopePanel() {
     <Card
       className="border-border/60 w-full gap-2 border p-4"
       aria-label="Analysis universe"
+      role="region"
     >
       <div className="flex flex-wrap items-center gap-2">
         <Switch

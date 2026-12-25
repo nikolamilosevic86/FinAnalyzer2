@@ -351,7 +351,9 @@ export function MlPanel() {
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-muted">Beat-the-market share</dt>
+                  <dt className="text-muted">
+                    Share with a 1-year return ≥ 10%
+                  </dt>
                   <dd className="font-medium tabular-nums">
                     {formatPercent(model.positive_rate)}
                   </dd>

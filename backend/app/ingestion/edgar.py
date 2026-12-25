@@ -120,6 +120,7 @@ class EdgarProvider(DataProvider):
         self._limiter = RateLimiter(rate_per_second=10)
         # Ticker → zero-padded CIK, fetched once per provider instance.
         self._cik_map: dict[str, str] | None = None
+        self._cik_lock = asyncio.Lock()
 
     @property
     def client(self) -> httpx.AsyncClient:
@@ -143,6 +144,9 @@ class EdgarProvider(DataProvider):
             response = await self._client.get(path)
         except httpx.HTTPError as exc:
             raise ProviderError(f"edgar: fetch failed for {path}: {type(exc).__name__}") from exc
+        if response.status_code == 404:
+            # A definitive answer (e.g. a filer without XBRL facts): never worth a retry.
+            raise NoDataError(f"edgar: no document at {path}")
         if response.status_code != 200:
             raise ProviderError(f"edgar: HTTP {response.status_code} for {path}")
         try:
@@ -245,14 +249,15 @@ class EdgarProvider(DataProvider):
             NoDataError: The ticker is not in the EDGAR ticker file.
             ProviderError: The ticker file is unreachable.
         """
-        if self._cik_map is None:
-            payload = await self._get_json(_TICKER_FILE)
-            records = payload.values() if isinstance(payload, dict) else ()
-            self._cik_map = {
-                str(record["ticker"]).upper(): str(record["cik_str"]).zfill(_CIK_WIDTH)
-                for record in records
-                if isinstance(record, dict) and "ticker" in record and "cik_str" in record
-            }
+        async with self._cik_lock:
+            if self._cik_map is None:
+                payload = await self._get_json(_TICKER_FILE)
+                records = payload.values() if isinstance(payload, dict) else ()
+                self._cik_map = {
+                    str(record["ticker"]).upper(): str(record["cik_str"]).zfill(_CIK_WIDTH)
+                    for record in records
+                    if isinstance(record, dict) and "ticker" in record and "cik_str" in record
+                }
         cik = self._cik_map.get(ticker.upper())
         if cik is None:
             raise NoDataError(f"edgar: unknown ticker {ticker}")
@@ -321,7 +326,9 @@ def _apply_cover_shares(
     except ValueError:
         return
     if 0 <= lag <= _COVER_MAX_LAG_DAYS:
-        latest[(period, _COVER_SHARES_CONCEPT)] = newest
+        # Keep the filing date but anchor to the fiscal period: the cover date follows
+        # year-end and would otherwise split one fiscal year into two period_ends.
+        latest[(period, _COVER_SHARES_CONCEPT)] = {**newest, "end": period_end}
 
 
 def _resolve_aliases(latest: dict[tuple[str, str], dict[str, Any]]) -> None:

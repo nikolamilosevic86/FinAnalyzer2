@@ -227,6 +227,7 @@ class PipelineController:
         self._state = PipelineState.RUNNING
         self._resume_event.set()
         self._task = asyncio.get_running_loop().create_task(self._run())
+        self._task.add_done_callback(self._settle_if_cancelled_early)
         return self.status()
 
     def pause(self) -> PipelineStatus:
@@ -272,6 +273,11 @@ class PipelineController:
             # Lanes may be inside a long download: cancel instead of waiting for a checkpoint.
             self._task.cancel()
         return self.status()
+
+    def _settle_if_cancelled_early(self, task: asyncio.Task[None]) -> None:
+        """Finish a run whose task was cancelled before ``_run`` ever executed."""
+        if task.cancelled() and self._state is PipelineState.STOPPING:
+            self._finish(PipelineState.STOPPED)
 
     async def _checkpoint(self) -> None:
         if self._state is PipelineState.STOPPING:

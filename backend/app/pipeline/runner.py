@@ -367,18 +367,23 @@ async def _derive_batch(shared: _Shared, batch: list[str]) -> None:
         )
     )
     quotes: CachedSource | None = None
-    if deps.quotes_provider is not None:
-        quotes = CachedSource(
-            "prefetched",
-            await prefetch(
-                deps.quotes_provider.get_quote,
-                batch,
-                concurrency=deps.news_concurrency,
-                attempts=2,
-                base_delay=deps.base_delay,
-            ),
-        )
-    source = CachedSource("prefetched", await dividends_task)
+    try:
+        if deps.quotes_provider is not None:
+            quotes = CachedSource(
+                "prefetched",
+                await prefetch(
+                    deps.quotes_provider.get_quote,
+                    batch,
+                    concurrency=deps.news_concurrency,
+                    attempts=2,
+                    base_delay=deps.base_delay,
+                ),
+            )
+        source = CachedSource("prefetched", await dividends_task)
+    except BaseException:
+        dividends_task.cancel()
+        await asyncio.gather(dividends_task, return_exceptions=True)
+        raise
 
     async def work(session: AsyncSession) -> Any:
         return await derive_fundamentals(
@@ -397,6 +402,16 @@ async def _score(shared: _Shared) -> None:
     result = await shared.with_session(work)
     if result.get("published"):
         shared.ctx.note_publish()
+
+
+async def _score_best_effort(shared: _Shared) -> None:
+    """An interim ranking is a nicety: a failure must not abort the lane that feeds it."""
+    try:
+        await _score(shared)
+    except (PipelineStopped, asyncio.CancelledError):
+        raise
+    except Exception as exc:  # noqa: BLE001 - the final scoring run reports real failures
+        logger.error("pipeline_interim_scoring_failed", error=str(exc))
 
 
 async def _derived_lane(
@@ -419,7 +434,7 @@ async def _derived_lane(
         done += len(batch)
         shared.progress("derived", done, len(tickers), len(shared.derive_failed))
         if interim_scoring and (index == 0 or (index + 1) % deps.score_every_batches == 0):
-            await _score(shared)
+            await _score_best_effort(shared)
     ctx.finish_stage("derived")
 
 

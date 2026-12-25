@@ -763,3 +763,27 @@ async def test_full_scope_downloads_every_active_company(db_session: AsyncSessio
     await _run_to_end(controller)
 
     assert sorted(prices.calls) == ["IDX", "MICRO", "NDX"]
+
+
+async def test_a_failing_interim_scoring_run_does_not_stop_the_derived_lane(
+    db_session: AsyncSession,
+) -> None:
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+    calls = {"n": 0}
+
+    async def flaky_scoring(session: AsyncSession) -> dict[str, Any]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("scoring bug")
+        return {"published": True, "scored": 3}
+
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news, scoring_job=flaky_scoring))
+    )
+
+    status = await _run_to_end(controller)
+
+    assert status.state is PipelineState.COMPLETED
+    assert _stage(status, "derived").status == "done"
+    assert _stage(status, "derived").done == 5
+    assert _stage(status, "scoring").status == "done"
