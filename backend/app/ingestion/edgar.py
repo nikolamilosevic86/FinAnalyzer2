@@ -53,6 +53,40 @@ _CONCEPT_STMT_TYPES: dict[str, str] = {
     "RetainedEarningsAccumulatedDeficit": "balance",
     "NetCashProvidedByUsedInOperatingActivities": "cashflow",
 }
+# Alias concepts: many filers report the same quantity under a different us-gaap
+# tag (or only in the dei cover page). Per fiscal period the canonical concept
+# wins; an alias is used only when the canonical one is absent *for that period*
+# (aliases listed in priority order). Aliases never reach the store themselves.
+_CONCEPT_ALIASES: dict[str, tuple[str, ...]] = {
+    "Revenues": (
+        "RevenueFromContractWithCustomerExcludingAssessedTax",
+        "RevenueFromContractWithCustomerIncludingAssessedTax",
+        "SalesRevenueNet",
+        "SalesRevenueGoodsNet",
+        "RevenuesNetOfInterestExpense",
+    ),
+    "StockholdersEquity": (
+        "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+    ),
+    "EarningsPerShareDiluted": ("EarningsPerShareBasicAndDiluted", "EarningsPerShareBasic"),
+    "CommonStockSharesOutstanding": (
+        "WeightedAverageNumberOfDilutedSharesOutstanding",
+        "WeightedAverageNumberOfSharesOutstandingBasic",
+        "CommonStockSharesIssued",
+    ),
+}
+_ALIAS_STMT_TYPES: dict[str, str] = {
+    alias: _CONCEPT_STMT_TYPES[canonical]
+    for canonical, aliases in _CONCEPT_ALIASES.items()
+    for alias in aliases
+    if alias not in _CONCEPT_STMT_TYPES
+}
+# Cover-page (dei) share count: the freshest figure, used for the latest period only.
+_COVER_SHARES_CONCEPT = "EntityCommonStockSharesOutstanding"
+_SHARES_CONCEPT = "CommonStockSharesOutstanding"
+# A cover-page count belongs to the latest fiscal period if it is dated within this
+# many days after that period ended (10-K filing window plus slack).
+_COVER_MAX_LAG_DAYS = 220
 # Concepts mapped into the statement store.
 _STATEMENT_CONCEPTS = tuple(_CONCEPT_STMT_TYPES)
 _REVENUE_CONCEPT = "Revenues"
@@ -198,7 +232,8 @@ class EdgarProvider(DataProvider):
             raise NoDataError(f"edgar: no facts for {ticker}")
 
         # Aggregation walks every XBRL observation (MBs of JSON): keep it off the loop.
-        return await asyncio.to_thread(_aggregate_statements, ticker, facts)
+        dei = payload.get("facts", {}).get("dei", {}) if isinstance(payload, dict) else {}
+        return await asyncio.to_thread(_aggregate_statements, ticker, facts, dei)
 
     async def _cik_for(self, ticker: str) -> str:
         """Resolve a ticker to its zero-padded CIK via the cached ticker file.
@@ -224,7 +259,9 @@ class EdgarProvider(DataProvider):
         return cik
 
 
-def _aggregate_statements(ticker: str, facts: dict[str, Any]) -> list[dict[str, Any]]:
+def _aggregate_statements(
+    ticker: str, facts: dict[str, Any], dei: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
     """Aggregate us-gaap ``facts`` into annual statement rows (pure CPU work).
 
     Raises:
@@ -232,8 +269,9 @@ def _aggregate_statements(ticker: str, facts: dict[str, Any]) -> list[dict[str, 
     """
     # (period, concept) → latest annual observation.
     latest: dict[tuple[str, str], dict[str, Any]] = {}
+    stmt_types = {**_ALIAS_STMT_TYPES, **_CONCEPT_STMT_TYPES}
     for concept, concept_data in facts.items():
-        if concept not in _CONCEPT_STMT_TYPES or not isinstance(concept_data, dict):
+        if concept not in stmt_types or not isinstance(concept_data, dict):
             continue
         for unit_observations in concept_data.get("units", {}).values():
             for obs in unit_observations:
@@ -244,6 +282,8 @@ def _aggregate_statements(ticker: str, facts: dict[str, Any]) -> list[dict[str, 
                 if prior is None or _recency(obs) > _recency(prior):
                     latest[key] = obs
 
+    _apply_cover_shares(latest, dei)
+    _resolve_aliases(latest)
     periods = sorted({period for period, _ in latest}, reverse=True)[:_MAX_FISCAL_YEARS]
     rows: list[dict[str, Any]] = []
     for period in periods:
@@ -256,6 +296,50 @@ def _aggregate_statements(ticker: str, facts: dict[str, Any]) -> list[dict[str, 
     if not rows:
         raise NoDataError(f"edgar: no mapped annual statement concepts for {ticker}")
     return rows
+
+
+def _apply_cover_shares(
+    latest: dict[tuple[str, str], dict[str, Any]], dei: dict[str, Any] | None
+) -> None:
+    """Register the newest cover-page share count against the latest fiscal period."""
+    concept_data = (dei or {}).get(_COVER_SHARES_CONCEPT)
+    if not isinstance(concept_data, dict) or not latest:
+        return
+    newest: dict[str, Any] | None = None
+    for unit_observations in concept_data.get("units", {}).values():
+        for obs in unit_observations:
+            if not (isinstance(obs, dict) and _is_annual_observation(obs)):
+                continue
+            if newest is None or _recency(obs) > _recency(newest):
+                newest = obs
+    if newest is None:
+        return
+    period = max(period for period, _ in latest)
+    period_end = max(str(obs["end"]) for (p, _), obs in latest.items() if p == period)
+    try:
+        lag = (date.fromisoformat(str(newest["end"])) - date.fromisoformat(period_end)).days
+    except ValueError:
+        return
+    if 0 <= lag <= _COVER_MAX_LAG_DAYS:
+        latest[(period, _COVER_SHARES_CONCEPT)] = newest
+
+
+def _resolve_aliases(latest: dict[tuple[str, str], dict[str, Any]]) -> None:
+    """Fill absent canonical concepts from their aliases (per period), then drop aliases."""
+    periods = {period for period, _ in latest}
+    for period in periods:
+        for canonical, aliases in _CONCEPT_ALIASES.items():
+            if (period, canonical) in latest:
+                continue
+            candidates = list(aliases)
+            if canonical == _SHARES_CONCEPT:
+                candidates.insert(0, _COVER_SHARES_CONCEPT)
+            for alias in candidates:
+                if (period, alias) in latest:
+                    latest[(period, canonical)] = latest[(period, alias)]
+                    break
+    for key in [k for k in latest if k[1] in _ALIAS_STMT_TYPES or k[1] == _COVER_SHARES_CONCEPT]:
+        del latest[key]
 
 
 def _is_annual_observation(obs: Any) -> bool:

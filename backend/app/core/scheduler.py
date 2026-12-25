@@ -146,6 +146,7 @@ def build_registry() -> JobRegistry:
         derived_fundamentals_job,
         fundamentals_sync_job,
         fx_sync_job,
+        ml_scoring_job,
         news_sync_eu_job,
         news_sync_us_job,
         price_sync_job,
@@ -172,6 +173,8 @@ def build_registry() -> JobRegistry:
         ("derived_fundamentals", derived_fundamentals_job, "20 23 * * 1-5"),
         # Shortly after the hourly news sync.
         ("sentiment_scoring", sentiment_scoring_job, "10 * * * *"),
+        # Before the scoring run so the ML pillar reads fresh model outputs.
+        ("ml_scoring", ml_scoring_job, "0 2 * * *"),
         # Job 7: after every nightly sync (statements finish after 00:00).
         ("scoring_run", scoring_run_job, "30 2 * * *"),
     ):

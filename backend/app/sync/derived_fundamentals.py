@@ -32,6 +32,7 @@ from app.core.logging import get_logger
 from app.db.models import Company, FundamentalsSnapshot, PriceDaily, Statement
 from app.ingestion.base import ProviderError
 from app.ingestion.yahoo_chart import YahooChartProvider
+from app.ingestion.yahoo_quote import YahooQuoteProvider
 
 logger = get_logger(__name__)
 
@@ -45,6 +46,10 @@ _REVENUE_CONCEPTS = ("Revenues", "RevenueFromContractWithCustomerExcludingAssess
 _EPS_CONCEPT = "EarningsPerShareDiluted"
 _SHARES_CONCEPT = "CommonStockSharesOutstanding"
 _EQUITY_CONCEPT = "StockholdersEquity"
+_NET_INCOME_CONCEPT = "NetIncomeLoss"
+# Balance-sheet quantities that may be carried from a recent older period.
+_CARRY_FORWARD_CONCEPTS = (_SHARES_CONCEPT, _EQUITY_CONCEPT)
+_CARRY_FORWARD_PERIODS = 2
 
 
 class DividendsProvider(Protocol):
@@ -52,6 +57,14 @@ class DividendsProvider(Protocol):
 
     async def get_dividends(self, ticker: str) -> list[dict[str, Any]]:
         """Return ``[{"date": ISO date, "amount": Decimal}]`` for ``ticker``."""
+        ...
+
+
+class QuotesProvider(Protocol):
+    """Provider exposing ``get_quote`` (e.g. :class:`YahooQuoteProvider`)."""
+
+    async def get_quote(self, ticker: str) -> dict[str, Any]:
+        """Return quote-level valuation fields (``market_cap``, ``trailing_pe``, …)."""
         ...
 
 
@@ -91,32 +104,53 @@ async def _latest_close(session: AsyncSession, ticker: str) -> float | None:
     return _finite(close)
 
 
+def _annual_values_by_period(rows: Iterable[Statement]) -> list[tuple[str, dict[str, float]]]:
+    """Per annual period (newest first) the merged concept map across sources.
+
+    Within one period the preferred source wins per concept; other sources only
+    fill the gaps (e.g. EDGAR lacks a share count that Yahoo reports).
+    """
+    grouped: dict[tuple[date, str], list[Statement]] = {}
+    for row in rows:
+        if row.period.startswith(_ANNUAL_PERIOD_PREFIX):
+            grouped.setdefault((row.period_end, row.period), []).append(row)
+    periods: list[tuple[str, dict[str, float]]] = []
+    for (_, period), group in sorted(grouped.items(), reverse=True):
+        values: dict[str, float] = {}
+        for row in sorted(group, key=lambda r: r.source != _PREFERRED_STATEMENT_SOURCE):
+            raw = (row.json_payload or {}).get("values")
+            if not isinstance(raw, dict):
+                continue
+            for concept, amount in raw.items():
+                number = _finite(amount)
+                if number is not None:
+                    values.setdefault(str(concept), number)
+        periods.append((period, values))
+    return periods
+
+
 def _latest_annual_values(rows: Iterable[Statement]) -> tuple[str | None, dict[str, float]]:
-    """Merge the newest annual period's statement rows into one concept map.
+    """The newest annual period's concept map, with stock-type gap filling.
+
+    Flow concepts (EPS, revenue, net income) come only from the newest period so
+    a stale figure is never presented as current. Balance-sheet counts
+    (:data:`_CARRY_FORWARD_CONCEPTS`) may come from up to
+    :data:`_CARRY_FORWARD_PERIODS` older periods when the newest lacks them.
 
     Returns:
         ``(period, {concept: finite value})``; ``(None, {})`` when no annual
         statement exists.
     """
-    annual = [row for row in rows if row.period.startswith(_ANNUAL_PERIOD_PREFIX)]
-    if not annual:
+    periods = _annual_values_by_period(rows)
+    if not periods:
         return None, {}
-    sources = {row.source for row in annual}
-    source = _PREFERRED_STATEMENT_SOURCE if _PREFERRED_STATEMENT_SOURCE in sources else None
-    candidates = [row for row in annual if source is None or row.source == source]
-    latest = max(candidates, key=lambda row: (row.period_end, row.period))
-    values: dict[str, float] = {}
-    for row in candidates:
-        if row.period != latest.period or row.source != latest.source:
-            continue
-        raw = (row.json_payload or {}).get("values")
-        if not isinstance(raw, dict):
-            continue
-        for concept, amount in raw.items():
-            number = _finite(amount)
-            if number is not None:
-                values[str(concept)] = number
-    return latest.period, values
+    period, values = periods[0]
+    values = dict(values)
+    for _, older in periods[1 : 1 + _CARRY_FORWARD_PERIODS]:
+        for concept in _CARRY_FORWARD_CONCEPTS:
+            if concept not in values and concept in older:
+                values[concept] = older[concept]
+    return period, values
 
 
 def _positive_ratio(numerator: float | None, denominator: float | None) -> float | None:
@@ -140,8 +174,11 @@ def _valuation_metrics(price: float, values: dict[str, float]) -> dict[str, floa
         ``book_value`` (equity per share). Uncomputable metrics are omitted.
     """
     metrics: dict[str, float] = {}
-    eps = values.get(_EPS_CONCEPT)
     shares = values.get(_SHARES_CONCEPT)
+    eps = values.get(_EPS_CONCEPT)
+    net_income = values.get(_NET_INCOME_CONCEPT)
+    if eps is None and net_income is not None and shares is not None and shares > 0:
+        eps = net_income / shares
     equity = values.get(_EQUITY_CONCEPT)
     revenue = next((values[c] for c in _REVENUE_CONCEPTS if c in values), None)
     if eps is not None:
@@ -162,6 +199,38 @@ def _valuation_metrics(price: float, values: dict[str, float]) -> dict[str, floa
         if (book := _positive_ratio(equity, shares)) is not None:
             metrics["book_value"] = book
     return metrics
+
+
+def _positive(value: Any) -> float | None:
+    """A finite strictly-positive number, else None."""
+    number = _finite(value)
+    return number if number is not None and number > 0 else None
+
+
+def _apply_quote(
+    metrics: dict[str, float], quote: dict[str, Any], values: dict[str, float]
+) -> None:
+    """Fill multiples the statements could not give from a Yahoo quote (never overwrite).
+
+    Statement-derived figures stay authoritative; the quote only closes gaps
+    (typically names whose filings lack share counts or EPS). Non-positive
+    multiples are dropped as meaningless.
+    """
+    for key, quote_key in (
+        ("pe_ratio", "trailing_pe"),
+        ("market_cap", "market_cap"),
+        ("pb_ratio", "price_to_book"),
+        ("book_value", "book_value"),
+        ("forward_pe", "forward_pe"),
+    ):
+        if key not in metrics and (number := _positive(quote.get(quote_key))) is not None:
+            metrics[key] = number
+    if "eps_ttm" not in metrics and (eps := _finite(quote.get("trailing_eps"))) is not None:
+        metrics["eps_ttm"] = eps
+    revenue = next((values[c] for c in _REVENUE_CONCEPTS if c in values), None)
+    ps = _positive_ratio(metrics.get("market_cap"), revenue)
+    if "ps_ratio" not in metrics and ps is not None:
+        metrics["ps_ratio"] = ps
 
 
 def _ttm_dividends(rows: list[dict[str, Any]], today: date) -> float:
@@ -202,6 +271,7 @@ async def _derive_one(
     company: Company,
     today: date,
     dividends_provider: DividendsProvider | None,
+    quotes_provider: QuotesProvider | None,
     result: DerivedResult,
 ) -> None:
     """Derive and upsert one ticker's snapshot, recording the outcome."""
@@ -225,6 +295,12 @@ async def _derive_one(
         (await session.execute(select(Statement).where(Statement.ticker == ticker))).scalars().all()
     )
     period, values = _latest_annual_values(statements)
+    metrics = _valuation_metrics(price, values)
+    if quotes_provider is not None:
+        try:
+            _apply_quote(metrics, await quotes_provider.get_quote(ticker), values)
+        except ProviderError as exc:
+            logger.info("derived_quote_unavailable", ticker=ticker, error=str(exc))
     payload: dict[str, Any] = {
         "ticker": ticker,
         "currency": company.currency,
@@ -232,7 +308,7 @@ async def _derive_one(
         "source": DERIVED_SOURCE,
         "price": price,
         "statement_period": period,
-        **_valuation_metrics(price, values),
+        **metrics,
     }
     if dividends_provider is not None:
         dividend_yield = await _dividend_yield(dividends_provider, ticker, price, today)
@@ -255,6 +331,7 @@ async def derive_fundamentals(
     tickers: list[str],
     *,
     dividends_provider: Any | None = None,
+    quotes_provider: Any | None = None,
 ) -> DerivedResult:
     """Build today's fundamentals snapshots from stored prices and statements.
 
@@ -265,6 +342,9 @@ async def derive_fundamentals(
             (see :class:`DividendsProvider`); when given, ``dividend_yield``
             (TTM dividends / price, decimal fraction) is added. Provider
             errors drop the field for that ticker only.
+        quotes_provider: Optional object with ``async get_quote(ticker)`` (see
+            :class:`QuotesProvider`); fills multiples the statements could not
+            give (market cap, P/E, P/B, forward P/E). Errors are ignored.
 
     Returns:
         A :class:`DerivedResult`; tickers without a company row or a price
@@ -278,7 +358,7 @@ async def derive_fundamentals(
         if company is None:
             result.failed[ticker] = "unknown ticker (no company row)"
         else:
-            await _derive_one(session, company, today, dividends_provider, result)
+            await _derive_one(session, company, today, dividends_provider, quotes_provider, result)
         if index % COMMIT_BATCH_SIZE == 0:
             await session.commit()
     await session.commit()
@@ -303,7 +383,12 @@ async def derived_fundamentals_job(session: AsyncSession) -> dict[str, Any]:
     tickers = list(
         (await session.execute(select(Company.ticker).where(Company.active.is_(True)))).scalars()
     )
-    result = await derive_fundamentals(session, tickers, dividends_provider=YahooChartProvider())
+    result = await derive_fundamentals(
+        session,
+        tickers,
+        dividends_provider=YahooChartProvider(),
+        quotes_provider=YahooQuoteProvider(),
+    )
     return {
         "succeeded": len(result.succeeded),
         "failed": len(result.failed),

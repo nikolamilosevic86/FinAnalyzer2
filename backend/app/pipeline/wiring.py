@@ -11,10 +11,13 @@ from app.db.models import Company
 from app.db.session import get_session_factory
 from app.ingestion.edgar import EdgarProvider
 from app.ingestion.yahoo_chart import YahooChartProvider
+from app.ingestion.yahoo_quote import YahooQuoteProvider
 from app.ingestion.yahoo_statements import YahooStatementsProvider
 from app.jobs import (
+    _analyst_chain,
     _news_chain,
     _price_chain,
+    ml_scoring_job,
     scoring_run_job,
     sentiment_scoring_job,
 )
@@ -49,6 +52,9 @@ async def build_default_runner() -> Callable[[RunContext], Awaitable[None]]:
         news_provider=_news_chain(),
         sentiment_job=sentiment_scoring_job,
         scoring_job=scoring_run_job,
+        analyst_provider=_analyst_chain(),
+        quotes_provider=YahooQuoteProvider(),
+        ml_job=ml_scoring_job,
         eu_tickers=eu,
     )
     return make_runner(factory, deps)

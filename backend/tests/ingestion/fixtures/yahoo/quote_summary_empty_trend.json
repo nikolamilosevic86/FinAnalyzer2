@@ -1,0 +1,74 @@
+{
+  "quoteSummary": {
+    "result": [
+      {
+        "recommendationTrend": {
+          "trend": [],
+          "maxAge": 86400
+        },
+        "financialData": {
+          "maxAge": 86400,
+          "currentPrice": {
+            "raw": 10.0,
+            "fmt": "10.0"
+          }
+        },
+        "defaultKeyStatistics": {
+          "maxAge": 1,
+          "enterpriseValue": {
+            "raw": 3600000000000,
+            "fmt": "3600000000000"
+          },
+          "sharesOutstanding": {
+            "raw": 15100000000,
+            "fmt": "15100000000"
+          },
+          "bookValue": {
+            "raw": 4.4,
+            "fmt": "4.4"
+          },
+          "priceToBook": {
+            "raw": 52.8,
+            "fmt": "52.8"
+          },
+          "trailingEps": {
+            "raw": 6.1,
+            "fmt": "6.1"
+          },
+          "forwardEps": {
+            "raw": 7.3,
+            "fmt": "7.3"
+          }
+        },
+        "summaryDetail": {
+          "maxAge": 1,
+          "trailingPE": {
+            "raw": 38.1,
+            "fmt": "38.1"
+          },
+          "forwardPE": {
+            "raw": 31.8,
+            "fmt": "31.8"
+          },
+          "marketCap": {
+            "raw": 3510000000000,
+            "fmt": "3510000000000"
+          },
+          "dividendYield": {
+            "raw": 0.0031,
+            "fmt": "0.0031"
+          },
+          "beta": {
+            "raw": 1.24,
+            "fmt": "1.24"
+          },
+          "fiftyTwoWeekHigh": {
+            "raw": 260.1,
+            "fmt": "260.1"
+          }
+        }
+      }
+    ],
+    "error": null
+  }
+}

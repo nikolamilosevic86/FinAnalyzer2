@@ -268,6 +268,9 @@ class PipelineController:
         self._frozen_progress = self._progress()
         self._state = PipelineState.STOPPING
         self._resume_event.set()  # wake a paused runner so it can exit
+        if self._task is not None and not self._task.done():
+            # Lanes may be inside a long download: cancel instead of waiting for a checkpoint.
+            self._task.cancel()
         return self.status()
 
     async def _checkpoint(self) -> None:
@@ -286,7 +289,9 @@ class PipelineController:
         except PipelineStopped:
             self._finish(PipelineState.STOPPED)
         except asyncio.CancelledError:
-            raise
+            if self._state is not PipelineState.STOPPING:
+                raise
+            self._finish(PipelineState.STOPPED)
         except Exception as exc:  # noqa: BLE001 - detail goes to the log, not the client
             logger.error("pipeline_failed", run_id=self._run_id, error=str(exc))
             self._last_error = GENERIC_FAILURE_MESSAGE

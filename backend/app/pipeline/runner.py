@@ -36,6 +36,7 @@ from app.core.logging import get_logger
 from app.db.models import Company, PriceDaily
 from app.pipeline.controller import PipelineStopped, RunContext
 from app.sync.derived_fundamentals import derive_fundamentals
+from app.sync.domains import sync_analyst_data
 from app.sync.fundamentals import sync_statements
 from app.sync.news import sync_news
 from app.sync.prefetch import CachedSource, fetch_with_retry, is_transient, prefetch
@@ -58,8 +59,10 @@ STAGES: list[tuple[str, str]] = [
     ("prices", "Prices"),
     ("statements", "Financial statements"),
     ("derived", "Valuation ratios"),
+    ("analysts", "Analyst ratings"),
     ("news", "News"),
     ("sentiment", "News sentiment"),
+    ("ml", "ML model"),
     ("scoring", "Scoring & ranking"),
 ]
 
@@ -84,6 +87,9 @@ class PipelineDeps:
     news_provider: Any
     sentiment_job: JobFn
     scoring_job: JobFn
+    analyst_provider: Any | None = None
+    quotes_provider: Any | None = None
+    ml_job: JobFn | None = None
     batch_size: int = DEFAULT_BATCH_SIZE
     eu_tickers: set[str] = field(default_factory=set)
     prices_concurrency: int = 8
@@ -322,6 +328,18 @@ def _statements_apply() -> ApplyFn:
     return apply
 
 
+def _analysts_apply(provider: Any) -> ApplyFn:
+    async def apply(
+        session: AsyncSession, batch: list[str], results: dict[str, Any]
+    ) -> tuple[int, int]:
+        await sync_analyst_data(session, CachedSource(provider.name, results), batch)
+        # "No analyst coverage" is an answer; only outages count as failures.
+        bad = sum(1 for ticker in batch if is_transient(results[ticker]))
+        return len(batch) - bad, bad
+
+    return apply
+
+
 def _news_apply(shared: _Shared) -> ApplyFn:
     async def apply(
         session: AsyncSession, batch: list[str], results: dict[str, Any]
@@ -336,17 +354,33 @@ def _news_apply(shared: _Shared) -> ApplyFn:
 async def _derive_batch(shared: _Shared, batch: list[str]) -> None:
     """Fetch dividends concurrently, then derive ratios for ``batch`` in one transaction."""
     deps = shared.deps
-    dividends = await prefetch(
-        deps.dividends_provider.get_dividends,
-        batch,
-        concurrency=deps.prices_concurrency,
-        attempts=2,
-        base_delay=deps.base_delay,
+    dividends_task = asyncio.ensure_future(
+        prefetch(
+            deps.dividends_provider.get_dividends,
+            batch,
+            concurrency=deps.prices_concurrency,
+            attempts=2,
+            base_delay=deps.base_delay,
+        )
     )
-    source = CachedSource("prefetched", dividends)
+    quotes: CachedSource | None = None
+    if deps.quotes_provider is not None:
+        quotes = CachedSource(
+            "prefetched",
+            await prefetch(
+                deps.quotes_provider.get_quote,
+                batch,
+                concurrency=deps.news_concurrency,
+                attempts=2,
+                base_delay=deps.base_delay,
+            ),
+        )
+    source = CachedSource("prefetched", await dividends_task)
 
     async def work(session: AsyncSession) -> Any:
-        return await derive_fundamentals(session, batch, dividends_provider=source)
+        return await derive_fundamentals(
+            session, batch, dividends_provider=source, quotes_provider=quotes
+        )
 
     result = await shared.with_session(work)
     shared.derive_failed.difference_update(batch)
@@ -384,6 +418,29 @@ async def _derived_lane(
     ctx.finish_stage("derived")
 
 
+async def _ml_stage(shared: _Shared) -> None:
+    """Train/apply the ML model before the final scoring; never fatal."""
+    ctx, job = shared.ctx, shared.deps.ml_job
+    if job is None:
+        ctx.skip_stage("ml", "ML model not configured")
+        return
+    ctx.begin_stage("ml")
+    ctx.set_message("Training the ML model…")
+    try:
+        async with shared.factory() as session:
+            result = await job(session)
+    except (PipelineStopped, asyncio.CancelledError):
+        raise
+    except Exception as exc:  # noqa: BLE001 - the ML pillar is optional, scoring goes on
+        logger.error("pipeline_ml_failed", error=str(exc))
+        ctx.fail_stage("ml")
+        return
+    if result.get("status") == "ok":
+        ctx.finish_stage("ml")
+    else:
+        ctx.skip_stage("ml", f"ML skipped: {result.get('reason') or 'not enough data'}")
+
+
 async def _sentiment_lane(shared: _Shared, signals: asyncio.Queue[bool]) -> None:
     """Score pending headlines whenever a news batch lands; drain the queue at the end."""
     ctx = shared.ctx
@@ -417,6 +474,10 @@ async def _sentiment_lane(shared: _Shared, signals: asyncio.Queue[bool]) -> None
             break
     if not skipped:
         ctx.finish_stage("sentiment")
+
+
+async def _noop() -> None:
+    return None
 
 
 async def _guarded(shared: _Shared, name: str, body: Awaitable[None], release: list[Any]) -> None:
@@ -538,10 +599,26 @@ def make_runner(
             finally:
                 await finish_news_signal()
 
+        analysts_lane: Awaitable[None]
+        if deps.analyst_provider is not None:
+            analysts_lane = _fetch_lane(
+                shared,
+                "analysts",
+                tickers,
+                fetch=deps.analyst_provider.get_analyst_data,
+                apply=_analysts_apply(deps.analyst_provider),
+                concurrency=deps.news_concurrency,
+                attempts=3,
+            )
+        else:
+            ctx.skip_stage("analysts")
+            analysts_lane = _noop()
+
         lanes: list[Awaitable[None]] = [
             _guarded(shared, "prices", prices, ready["prices"]),
             _guarded(shared, "statements", statements, ready["statements"]),
             _guarded(shared, "derived", _derived_lane(shared, tickers, ready), []),
+            _guarded(shared, "analysts", analysts_lane, []),
             _guarded(shared, "news", news_lane(), []),
             _guarded(shared, "sentiment", _sentiment_lane(shared, news_signals), []),
         ]
@@ -553,6 +630,8 @@ def make_runner(
             for batch in _batches(sorted(late), deps.batch_size):
                 await ctx.checkpoint()
                 await _derive_batch(shared, batch)
+        await _ml_stage(shared)
+        await ctx.checkpoint()
         ctx.begin_stage("scoring")
         ctx.set_message("Computing the final ranking…")
         await _score(shared)

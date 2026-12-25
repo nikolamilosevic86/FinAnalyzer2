@@ -284,3 +284,98 @@ async def test_companyfacts_requested_from_data_sec_gov_host() -> None:
     facts_path = next(path for path in hosts if "companyfacts" in path)
     assert hosts[facts_path] == "data.sec.gov"
     assert hosts["/files/company_tickers.json"] == "www.sec.gov"
+
+
+def _fy_obs(end: str, val: float, *, start: str | None = None, filed: str = "2026-02-20") -> dict:
+    obs: dict[str, Any] = {
+        "end": end,
+        "val": val,
+        "fy": int(end[:4]),
+        "fp": "FY",
+        "form": "10-K",
+        "filed": filed,
+    }
+    if start is not None:
+        obs["start"] = start
+    return obs
+
+
+def _concept(unit: str, *observations: dict) -> dict:
+    return {"units": {unit: list(observations)}}
+
+
+async def _statements_for(us_gaap: dict, dei: dict | None = None) -> list[dict[str, Any]]:
+    facts: dict[str, Any] = {"cik": 1, "facts": {"us-gaap": us_gaap}}
+    if dei is not None:
+        facts["facts"]["dei"] = dei
+    provider = EdgarProvider(client=_transport(_facts_handler(facts)))
+    return await provider.get_statements("NVDA")
+
+
+def _values(rows: list[dict[str, Any]], period: str = "FY2025") -> dict[str, Any]:
+    merged: dict[str, Any] = {}
+    for row in rows:
+        if row["period"] == period:
+            merged.update(row["values"])
+    return merged
+
+
+async def test_revenue_falls_back_to_alternative_revenue_concepts() -> None:
+    rows = await _statements_for(
+        {
+            "SalesRevenueNet": _concept("USD", _fy_obs("2025-12-31", 900.0, start="2025-01-01")),
+            "NetIncomeLoss": _concept("USD", _fy_obs("2025-12-31", 90.0, start="2025-01-01")),
+        }
+    )
+
+    assert _values(rows)["Revenues"] == 900.0
+
+
+async def test_shares_fall_back_to_the_cover_page_count_then_weighted_average() -> None:
+    cover = _concept("shares", _fy_obs("2026-02-10", 1_000.0, filed="2026-02-20"))
+    weighted = _concept("shares", _fy_obs("2025-12-31", 950.0, start="2025-01-01"))
+    income = {"NetIncomeLoss": _concept("USD", _fy_obs("2025-12-31", 90.0, start="2025-01-01"))}
+
+    with_cover = await _statements_for(
+        {**income, "WeightedAverageNumberOfDilutedSharesOutstanding": weighted},
+        dei={"EntityCommonStockSharesOutstanding": cover},
+    )
+    weighted_only = await _statements_for(
+        {**income, "WeightedAverageNumberOfDilutedSharesOutstanding": weighted}
+    )
+
+    assert _values(with_cover)["CommonStockSharesOutstanding"] == 1_000.0
+    assert _values(weighted_only)["CommonStockSharesOutstanding"] == 950.0
+
+
+async def test_reported_shares_outstanding_win_over_fallbacks() -> None:
+    rows = await _statements_for(
+        {
+            "NetIncomeLoss": _concept("USD", _fy_obs("2025-12-31", 90.0, start="2025-01-01")),
+            "CommonStockSharesOutstanding": _concept("shares", _fy_obs("2025-12-31", 800.0)),
+            "WeightedAverageNumberOfDilutedSharesOutstanding": _concept(
+                "shares", _fy_obs("2025-12-31", 950.0, start="2025-01-01")
+            ),
+        }
+    )
+
+    assert _values(rows)["CommonStockSharesOutstanding"] == 800.0
+
+
+async def test_equity_and_eps_fall_back_per_period_not_per_company() -> None:
+    """A stale primary concept (last reported 2023) must not hide the fresh alias."""
+    rows = await _statements_for(
+        {
+            "StockholdersEquity": _concept("USD", _fy_obs("2023-12-31", 10.0)),
+            "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": _concept(
+                "USD", _fy_obs("2025-12-31", 55.0)
+            ),
+            "EarningsPerShareBasicAndDiluted": _concept(
+                "USD/shares", _fy_obs("2025-12-31", 2.5, start="2025-01-01")
+            ),
+        }
+    )
+
+    values = _values(rows)
+    assert values["StockholdersEquity"] == 55.0
+    assert values["EarningsPerShareDiluted"] == 2.5

@@ -93,6 +93,8 @@ async def test_registry_covers_design_schedule() -> None:
     }
     assert expected <= set(registry.names())
     assert "scoring_run" in registry.names()
+    # The ML model trains after the nightly syncs and before the scoring run (02:30).
+    assert registry.get("ml_scoring").cron == "0 2 * * *"
     # US news hourly, EU news 4-hourly (§5.1.5).
     assert registry.get("news_sync_us").cron == "0 * * * *"
     assert registry.get("news_sync_eu").cron == "0 */4 * * *"
@@ -173,3 +175,12 @@ def test_news_chain_falls_back_to_yahoo_news_without_finnhub_key(
     monkeypatch.delenv("FINNHUB_API_KEY", raising=False)
     names = [provider.name for provider in _news_chain()._providers]
     assert names == ["yahoo_news", "yfinance"]
+
+
+def test_analyst_chain_includes_the_keyless_yahoo_quote_source() -> None:
+    from app.jobs import _analyst_chain
+
+    names = [provider.name for provider in _analyst_chain()._providers]
+
+    assert "yahoo_quote" in names
+    assert names.index("yahoo_quote") < names.index("yfinance")

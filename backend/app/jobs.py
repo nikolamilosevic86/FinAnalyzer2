@@ -20,6 +20,7 @@ from app.ingestion.edgar import EdgarProvider
 from app.ingestion.finnhub import FinnhubProvider
 from app.ingestion.yahoo_chart import YahooChartProvider
 from app.ingestion.yahoo_news import YahooNewsProvider
+from app.ingestion.yahoo_quote import YahooQuoteProvider
 from app.ingestion.yfinance import YFinanceProvider
 from app.seeds.universe import seed_universe
 from app.sync.domains import (
@@ -64,11 +65,12 @@ def _news_chain() -> ProviderChain:
 
 
 def _analyst_chain() -> ProviderChain:
-    """The analyst chain: Finnhub first, yfinance fallback."""
+    """The analyst chain: Finnhub (keyed), keyless Yahoo quoteSummary, then yfinance."""
     providers: list[Any] = []
     finnhub = _finnhub()
     if finnhub is not None:
         providers.append(finnhub)
+    providers.append(YahooQuoteProvider())
     providers.append(YFinanceProvider())
     return ProviderChain(providers)
 
@@ -161,6 +163,13 @@ async def analyst_sync_job(session: AsyncSession) -> dict[str, Any]:
     tickers = await _active_tickers(session)
     result = await sync_analyst_data(session, _analyst_chain(), tickers)
     return {"succeeded": len(result.succeeded), "failed": len(result.failed)}
+
+
+async def ml_scoring_job(session: AsyncSession) -> dict[str, Any]:
+    """Nightly ML model training + inference feeding the ML pillar."""
+    from app.ml.job import ml_scoring_job as run
+
+    return await run(session)
 
 
 async def calendar_sync_job(session: AsyncSession) -> dict[str, Any]:

@@ -49,6 +49,9 @@ async def fetch_with_retry(
             error = exc
             if attempt < attempts - 1:
                 await sleep(base_delay * 2**attempt)
+        except Exception as exc:  # noqa: BLE001 - one malformed payload must not kill a batch
+            logger.warning("prefetch_unexpected_error", ticker=ticker, error=str(exc))
+            return ProviderError(f"unexpected error for {ticker}: {type(exc).__name__}")
     assert error is not None  # noqa: S101 - loop ran at least once
     logger.warning("prefetch_gave_up", ticker=ticker, error=str(error))
     return error
@@ -134,4 +137,12 @@ class CachedSource:
 
     async def get_news(self, ticker: str) -> Any:
         """Prefetched news items."""
+        return self._get(ticker)
+
+    async def get_quote(self, ticker: str) -> Any:
+        """Prefetched quote fields."""
+        return self._get(ticker)
+
+    async def get_analyst_data(self, ticker: str) -> Any:
+        """Prefetched analyst consensus."""
         return self._get(ticker)

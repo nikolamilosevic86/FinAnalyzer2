@@ -177,8 +177,10 @@ async def test_empty_universe_is_seeded_then_all_stages_run(db_session: AsyncSes
         "prices",
         "statements",
         "derived",
+        "analysts",
         "news",
         "sentiment",
+        "ml",
         "scoring",
     ]
 
@@ -481,3 +483,193 @@ async def test_a_failing_batch_write_fails_only_that_batch_not_the_lane(
     assert stage.status == "done"
     assert stage.done == 5
     assert stage.failed >= 2  # the whole first batch (2 tickers) is counted failed
+
+
+class FakeQuotes:
+    """Quote/analyst provider; ``BAD`` has no data. Records calls."""
+
+    name = "fake-quotes"
+
+    def __init__(self) -> None:
+        self.quote_calls: list[str] = []
+        self.analyst_calls: list[str] = []
+
+    async def get_quote(self, ticker: str) -> dict[str, Any]:
+        self.quote_calls.append(ticker)
+        if ticker == "BAD":
+            raise NoDataError("none")
+        return {"ticker": ticker, "market_cap": 5_000.0, "trailing_pe": 12.0}
+
+    async def get_analyst_data(self, ticker: str) -> dict[str, Any]:
+        self.analyst_calls.append(ticker)
+        if ticker == "BAD":
+            raise NoDataError("none")
+        return {
+            "ticker": ticker,
+            "distribution": {"strong_buy": 1, "buy": 2, "hold": 1, "sell": 0, "strong_sell": 0},
+            "mean_target": 10.0,
+            "analyst_count": 4,
+        }
+
+
+async def test_analyst_consensus_is_fetched_and_stored_for_every_company(
+    db_session: AsyncSession,
+) -> None:
+    from app.db.models import AnalystData
+    from sqlalchemy import select
+
+    recorder, prices, news, quotes = Recorder(), FakePrices(), FakeNews(), FakeQuotes()
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news, analyst_provider=quotes))
+    )
+
+    status = await _run_to_end(controller)
+
+    assert status.state is PipelineState.COMPLETED
+    assert _stage(status, "analysts").status == "done"
+    # "no analyst coverage" is an answer, not a failure.
+    assert _stage(status, "analysts").failed == 0
+    stored = set((await db_session.execute(select(AnalystData.ticker))).scalars())
+    assert stored == {"AAA", "BBB", "DDD", "EEE"}
+
+
+async def test_quotes_enrich_derived_valuation_multiples(db_session: AsyncSession) -> None:
+    from app.db.models import FundamentalsSnapshot
+    from sqlalchemy import select
+
+    recorder, prices, news, quotes = Recorder(), FakePrices(), FakeNews(), FakeQuotes()
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news, quotes_provider=quotes))
+    )
+
+    status = await _run_to_end(controller)
+
+    assert status.state is PipelineState.COMPLETED
+    snapshot = (
+        await db_session.execute(
+            select(FundamentalsSnapshot).where(FundamentalsSnapshot.ticker == "AAA")
+        )
+    ).scalar_one()
+    assert snapshot.json_payload["market_cap"] == 5_000.0
+    assert snapshot.json_payload["pe_ratio"] == 12.0
+
+
+async def test_ml_model_runs_before_the_final_scoring(db_session: AsyncSession) -> None:
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+    order: list[str] = []
+
+    async def ml(session: AsyncSession) -> dict[str, Any]:
+        order.append(f"ml@{recorder.scoring_calls}")
+        return {"status": "ok", "tickers_scored": 4}
+
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news, ml_job=ml))
+    )
+
+    status = await _run_to_end(controller)
+
+    assert _stage(status, "ml").status == "done"
+    assert order and recorder.scoring_calls >= 2
+    # ML ran after the interim runs and before the last scoring call.
+    assert order == [f"ml@{recorder.scoring_calls - 1}"]
+
+
+async def test_ml_skipped_with_a_reason_does_not_fail_the_run(db_session: AsyncSession) -> None:
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+
+    async def ml(session: AsyncSession) -> dict[str, Any]:
+        return {"status": "skipped", "reason": "not enough history"}
+
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news, ml_job=ml))
+    )
+
+    status = await _run_to_end(controller)
+
+    assert status.state is PipelineState.COMPLETED
+    assert _stage(status, "ml").status == "skipped"
+    assert _stage(status, "scoring").status == "done"
+
+
+async def test_a_crashing_ml_job_is_isolated(db_session: AsyncSession) -> None:
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+
+    async def ml(session: AsyncSession) -> dict[str, Any]:
+        raise RuntimeError("boom")
+
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news, ml_job=ml))
+    )
+
+    status = await _run_to_end(controller)
+
+    assert status.state is PipelineState.COMPLETED
+    assert _stage(status, "ml").status == "failed"
+    assert _stage(status, "scoring").status == "done"
+
+
+class CrashingPrices(FakePrices):
+    async def get_prices(self, ticker: str, period: str = "1y") -> list[dict[str, Any]]:
+        raise RuntimeError("provider bug")
+
+
+async def test_failing_every_price_fetch_does_not_block_derived_or_scoring(
+    db_session: AsyncSession,
+) -> None:
+    """A provider that blows up on every call must not leave dependants waiting."""
+    recorder, news = Recorder(), FakeNews()
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, CrashingPrices(), news))
+    )
+
+    status = await _run_to_end(controller)
+
+    assert status.state is PipelineState.COMPLETED
+    assert _stage(status, "derived").status == "done"
+    assert _stage(status, "scoring").status == "done"
+
+
+async def test_stop_while_waiting_on_a_slow_lane_ends_the_run(db_session: AsyncSession) -> None:
+    recorder, news = Recorder(), FakeNews()
+
+    class SlowPrices(FakePrices):
+        async def get_prices(self, ticker: str, period: str = "1y") -> list[dict[str, Any]]:
+            await asyncio.sleep(30)
+            return []
+
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, SlowPrices(), news))
+    )
+    controller.start()
+    await asyncio.sleep(0.2)
+
+    controller.stop()
+    for _ in range(200):
+        if controller.status().state is PipelineState.STOPPED:
+            break
+        await asyncio.sleep(0.01)
+
+    assert controller.status().state is PipelineState.STOPPED
+
+
+async def test_pause_holds_every_lane_and_resume_completes(db_session: AsyncSession) -> None:
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news))
+    )
+    controller.start()
+    controller.pause()
+    await asyncio.sleep(0.3)
+    calls_while_paused = len(prices.calls)
+    await asyncio.sleep(0.3)
+
+    assert controller.status().state in (PipelineState.PAUSED, PipelineState.PAUSING)
+    assert len(prices.calls) == calls_while_paused
+
+    controller.resume()
+    for _ in range(500):
+        if controller.status().state is PipelineState.COMPLETED:
+            break
+        await asyncio.sleep(0.01)
+
+    assert controller.status().state is PipelineState.COMPLETED
