@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.admin import require_admin
 from app.pipeline.controller import (
+    ACTIVE_STATES,
     PipelineConflictError,
     PipelineController,
     PipelineStatus,
@@ -40,6 +41,11 @@ async def _default_runner(ctx: RunContext) -> None:
 _controller = PipelineController(_default_runner)
 
 
+def controller() -> PipelineController:
+    """The singleton controller (also consulted by the ML run to avoid overlapping runs)."""
+    return _controller
+
+
 def _conflict(exc: PipelineConflictError) -> HTTPException:
     return HTTPException(status_code=409, detail=str(exc))
 
@@ -53,6 +59,10 @@ async def get_pipeline_status() -> PipelineStatus:
 @router.post("/start", response_model=PipelineStatus, status_code=202)
 async def start_pipeline() -> PipelineStatus:
     """Start the full refresh in the background (data syncs, sentiment, scoring)."""
+    from app.api import ml as ml_api
+
+    if ml_api._controller.status().state in ACTIVE_STATES:
+        raise HTTPException(status_code=409, detail="The ML model is being initialised.")
     try:
         return _controller.start()
     except PipelineConflictError as exc:

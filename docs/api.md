@@ -69,6 +69,15 @@ All endpoints live under `/api/v1` (except health). Interactive OpenAPI docs are
 | POST | `/api/v1/pipeline/resume` | Resume a paused run; 409 unless paused (auth) |
 | POST | `/api/v1/pipeline/stop` | Stop after the current batch; data already stored is kept; 409 if nothing is active (auth) |
 
+### ML model ("Initialize ML model")
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/v1/ml` | Latest training report (mean out-of-sample AUC vs the 0.65 gate, rows trained, companies scored, per-year walk-forward folds, top-10 feature importance), the user's `settings`, `effective` + `effective_reason` (is the ML pillar used right now?) and the initialise `run` progress |
+| POST | `/api/v1/ml/initialize` | Download the training data (prices, statements, valuation ratios), train + validate the model, re-rank; 202, 409 if any run is active (auth) |
+| POST | `/api/v1/ml/stop` | Stop the initialise run; 409 if none is active (auth) |
+| PUT | `/api/v1/ml/settings` | `{enabled, override_gate}` — use the model (default on) or skip it; `override_gate` accepts a model below the quality gate (auth) |
+
 ## 2. Input validation
 
 Every external input is validated at the boundary with Pydantic v2 models (types, ranges, enums):

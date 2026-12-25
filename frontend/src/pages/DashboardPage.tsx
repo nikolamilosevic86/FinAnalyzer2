@@ -28,6 +28,7 @@ import { useRefreshAnalysis } from "../hooks/useRefreshAnalysis";
 import { HELP } from "../content/help";
 import { HowToRead } from "../components/charts/HowToRead";
 import { PanelErrorCard } from "../components/errors/PanelErrorCard";
+import { MlPanel } from "../components/dashboard/MlPanel";
 import { PipelinePanel } from "../components/dashboard/PipelinePanel";
 import { DashboardInsights } from "../components/dashboard/DashboardInsights";
 import { RankingTable } from "../components/dashboard/RankingTable";
@@ -193,7 +194,12 @@ export function DashboardPage({
   // The refresh control lives with the main dashboard only (not the
   // watchlist), and is present in every non-loading branch so a fresh
   // install can start the pipeline from the empty state.
-  const pipelinePanel = filterActive ? null : <PipelinePanel />;
+  const pipelinePanel = filterActive ? null : (
+    <>
+      <PipelinePanel />
+      <MlPanel />
+    </>
+  );
 
   if (isLoading) {
     return (

@@ -18,6 +18,10 @@ This document details the machine-learning and natural-language-processing machi
 
 **Quality gates** (from the success metrics): the Milosevic-style classifier must reach ≥ 0.65 **AUC** (primary gate) and ≥ 60% directional accuracy on out-of-sample walk-forward tests. Accuracy alone is misleading under class imbalance, so AUC is the binding metric.
 
+### 2.1 Initialise, report and use-or-skip
+
+`app/ml/job.py` builds a point-in-time panel from stored prices and statements (year-end feature dates, 1-year forward labels), validates a Random Forest with walk-forward folds, fits the final model and writes `model_output` rows for every scoreable company. Every attempt is recorded in `ml_training_run` with its validation report. Whether the outputs *count* is decided at read time by `app/ml/settings.py`: the user's switch must be on (default on) and the model must have passed the AUC gate (≥ 0.65), unless the user explicitly overrides the gate. A model that cannot be trained (too little history) is `skipped` with a reason and leaves earlier outputs untouched.
+
 ## 3. Sentiment models
 
 - **Document:** FinBERT (financial-domain, `ProsusAI/finbert`) → softmax over {positive, negative, neutral} → score = P(pos) − P(neg).

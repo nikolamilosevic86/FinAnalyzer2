@@ -84,19 +84,24 @@ const ALL_STATES: readonly PipelineState[] = [
   "idle",
 ];
 
+/** Whether a value has the shape of a PipelineStatus. */
+export function isPipelineStatus(value: unknown): value is PipelineStatus {
+  const candidate = value as Partial<PipelineStatus> | null;
+  return (
+    typeof candidate === "object" &&
+    candidate !== null &&
+    ALL_STATES.includes(candidate.state as PipelineState) &&
+    Array.isArray(candidate.stages)
+  );
+}
+
 /** Parse a response body, rejecting anything that is not a PipelineStatus. */
 async function parseStatus(response: Response): Promise<PipelineStatus> {
   const body: unknown = await response.json();
-  const candidate = body as Partial<PipelineStatus> | null;
-  if (
-    typeof candidate !== "object" ||
-    candidate === null ||
-    !ALL_STATES.includes(candidate.state as PipelineState) ||
-    !Array.isArray(candidate.stages)
-  ) {
+  if (!isPipelineStatus(body)) {
     throw new TypeError("Unexpected pipeline status payload");
   }
-  return candidate as PipelineStatus;
+  return body;
 }
 
 /**

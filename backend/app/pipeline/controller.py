@@ -49,7 +49,7 @@ class PipelineState(StrEnum):
     FAILED = "failed"
 
 
-_ACTIVE_STATES = frozenset(
+ACTIVE_STATES = frozenset(
     {
         PipelineState.RUNNING,
         PipelineState.PAUSING,
@@ -219,7 +219,7 @@ class PipelineController:
         Raises:
             PipelineConflictError: A run is already active.
         """
-        if self._state in _ACTIVE_STATES:
+        if self._state in ACTIVE_STATES:
             raise PipelineConflictError("A refresh is already in progress.")
         self._reset()
         self._run_id = f"pipeline-{uuid.uuid4().hex[:12]}"

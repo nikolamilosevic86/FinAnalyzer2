@@ -22,11 +22,13 @@ from app.jobs import (
     sentiment_scoring_job,
 )
 from app.pipeline.controller import RunContext
-from app.pipeline.runner import PipelineDeps, make_runner
+from app.pipeline.runner import PipelineDeps, RunScope, make_runner
 from app.seeds.universe import seed_universe
 
 
-async def build_default_runner() -> Callable[[RunContext], Awaitable[None]]:
+async def build_default_runner(
+    scope: RunScope = "full",
+) -> Callable[[RunContext], Awaitable[None]]:
     """Build the production runner (provider chains, jobs, EU ticker set)."""
     factory = get_session_factory()
     async with factory() as session:
@@ -57,4 +59,4 @@ async def build_default_runner() -> Callable[[RunContext], Awaitable[None]]:
         ml_job=ml_scoring_job,
         eu_tickers=eu,
     )
-    return make_runner(factory, deps)
+    return make_runner(factory, deps, scope=scope)

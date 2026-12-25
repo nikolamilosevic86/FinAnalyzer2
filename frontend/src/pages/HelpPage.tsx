@@ -28,6 +28,7 @@ const SECTIONS: {
   { title: "Getting started in five steps", icon: Rocket },
   { title: "Refreshing the data", icon: ArrowsRotateRight },
   { title: "How the scoring works", icon: ChartColumn },
+  { title: "The ML model", icon: ChartColumn },
   { title: "Reading a company page", icon: BookOpen },
   { title: "Watchlist and portfolio candidates", icon: Star },
   { title: "Portfolio Builder", icon: Briefcase },
@@ -164,6 +165,15 @@ export function HelpPage() {
             than three missing pillars gets no composite score at all — the row
             is greyed out rather than carrying a misleading number.
           </p>
+        </Section>
+
+        <Section title="The ML model">
+          <p>{HELP.mlPanel}</p>
+          <p>{HELP.mlAuc}</p>
+          <p>{HELP.mlQualityGate}</p>
+          <p>{HELP.mlYearChart}</p>
+          <p>{HELP.mlFeatureImportance}</p>
+          <p>{HELP.mlUseModel}</p>
         </Section>
 
         <Section title="Reading a company page">

@@ -15,6 +15,7 @@ from app.api import (
     company_detail_router,
     company_router,
     compare_router,
+    ml_router,
     pipeline_router,
     portfolio_router,
     ranking_router,
@@ -90,6 +91,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(admin_router)
     app.include_router(pipeline_router)
+    app.include_router(ml_router)
     app.include_router(ranking_router)
     app.include_router(sentiment_router)
     app.include_router(company_router)

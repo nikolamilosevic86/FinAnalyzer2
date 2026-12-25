@@ -27,7 +27,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -65,6 +65,11 @@ STAGES: list[tuple[str, str]] = [
     ("ml", "ML model"),
     ("scoring", "Scoring & ranking"),
 ]
+
+# Stages of the "ML model" run: only the data the model trains on, then the model.
+ML_STAGE_NAMES = ("universe", "prices", "statements", "derived", "ml", "scoring")
+ML_STAGES: list[tuple[str, str]] = [stage for stage in STAGES if stage[0] in ML_STAGE_NAMES]
+RunScope = Literal["full", "ml"]
 
 # A ticker whose oldest stored bar is at least this old already has its backfill.
 DEEP_HISTORY_DAYS = 2000
@@ -400,6 +405,8 @@ async def _derived_lane(
     shared: _Shared,
     tickers: list[str],
     ready: dict[str, list[asyncio.Event]],
+    *,
+    interim_scoring: bool = True,
 ) -> None:
     """Derive ratios per batch once that batch's prices and statements are stored."""
     deps, ctx = shared.deps, shared.ctx
@@ -413,7 +420,7 @@ async def _derived_lane(
         await _derive_batch(shared, batch)
         done += len(batch)
         shared.progress("derived", done, len(tickers), len(shared.derive_failed))
-        if index == 0 or (index + 1) % deps.score_every_batches == 0:
+        if interim_scoring and (index == 0 or (index + 1) % deps.score_every_batches == 0):
             await _score(shared)
     ctx.finish_stage("derived")
 
@@ -435,8 +442,10 @@ async def _ml_stage(shared: _Shared) -> None:
         logger.error("pipeline_ml_failed", error=str(exc))
         ctx.fail_stage("ml")
         return
-    if result.get("status") == "ok":
+    if result.get("status") in ("ok", "below_gate"):
         ctx.finish_stage("ml")
+        if result.get("reason"):
+            ctx.set_message(f"ML model trained: {result['reason']}")
     else:
         ctx.skip_stage("ml", f"ML skipped: {result.get('reason') or 'not enough data'}")
 
@@ -510,13 +519,16 @@ async def _run_lanes(lanes: list[Awaitable[None]]) -> None:
 
 
 def make_runner(
-    factory: SessionFactory, deps: PipelineDeps
+    factory: SessionFactory, deps: PipelineDeps, *, scope: RunScope = "full"
 ) -> Callable[[RunContext], Awaitable[None]]:
     """Build the pipeline coroutine for :class:`PipelineController`.
 
     Args:
         factory: Session factory; every database block uses its own short session.
         deps: Providers, jobs and tuning.
+        scope: ``"full"`` runs every lane; ``"ml"`` downloads only what the ML
+            model trains on (prices, statements, valuation ratios), trains the
+            model, then publishes one ranking.
 
     Returns:
         The runner callable receiving a :class:`RunContext`.
@@ -524,7 +536,7 @@ def make_runner(
 
     async def run(ctx: RunContext) -> None:
         shared = _Shared(ctx=ctx, factory=factory, deps=deps)
-        ctx.declare_stages(STAGES)
+        ctx.declare_stages(ML_STAGES if scope == "ml" else STAGES)
 
         ctx.begin_stage("universe")
         ctx.set_message("Checking the company universe…")
@@ -582,46 +594,53 @@ def make_runner(
             attempts=1,
             batch_done=signal("statements"),
         )
-        news = _fetch_lane(
-            shared,
-            "news",
-            tickers,
-            fetch=deps.news_provider.get_news,
-            apply=_news_apply(shared),
-            concurrency=deps.news_concurrency,
-            attempts=3,
-            batch_done=news_batch_done,
-        )
-
-        async def news_lane() -> None:
-            try:
-                await news
-            finally:
-                await finish_news_signal()
-
-        analysts_lane: Awaitable[None]
-        if deps.analyst_provider is not None:
-            analysts_lane = _fetch_lane(
-                shared,
-                "analysts",
-                tickers,
-                fetch=deps.analyst_provider.get_analyst_data,
-                apply=_analysts_apply(deps.analyst_provider),
-                concurrency=deps.news_concurrency,
-                attempts=3,
-            )
-        else:
-            ctx.skip_stage("analysts")
-            analysts_lane = _noop()
-
         lanes: list[Awaitable[None]] = [
             _guarded(shared, "prices", prices, ready["prices"]),
             _guarded(shared, "statements", statements, ready["statements"]),
-            _guarded(shared, "derived", _derived_lane(shared, tickers, ready), []),
-            _guarded(shared, "analysts", analysts_lane, []),
-            _guarded(shared, "news", news_lane(), []),
-            _guarded(shared, "sentiment", _sentiment_lane(shared, news_signals), []),
+            _guarded(
+                shared,
+                "derived",
+                _derived_lane(shared, tickers, ready, interim_scoring=scope == "full"),
+                [],
+            ),
         ]
+        if scope == "full":
+            news = _fetch_lane(
+                shared,
+                "news",
+                tickers,
+                fetch=deps.news_provider.get_news,
+                apply=_news_apply(shared),
+                concurrency=deps.news_concurrency,
+                attempts=3,
+                batch_done=news_batch_done,
+            )
+
+            async def news_lane() -> None:
+                try:
+                    await news
+                finally:
+                    await finish_news_signal()
+
+            analysts_lane: Awaitable[None]
+            if deps.analyst_provider is not None:
+                analysts_lane = _fetch_lane(
+                    shared,
+                    "analysts",
+                    tickers,
+                    fetch=deps.analyst_provider.get_analyst_data,
+                    apply=_analysts_apply(deps.analyst_provider),
+                    concurrency=deps.news_concurrency,
+                    attempts=3,
+                )
+            else:
+                ctx.skip_stage("analysts")
+                analysts_lane = _noop()
+            lanes += [
+                _guarded(shared, "analysts", analysts_lane, []),
+                _guarded(shared, "news", news_lane(), []),
+                _guarded(shared, "sentiment", _sentiment_lane(shared, news_signals), []),
+            ]
         await _run_lanes(lanes)
 
         ctx.set_message("Finalising…")

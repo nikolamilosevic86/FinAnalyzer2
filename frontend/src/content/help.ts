@@ -34,6 +34,20 @@ export const HELP = {
   emptyRankingPage: "No companies on this page.",
   rankChange:
     "Change in rank versus the previous published scoring run. ▲ means the company moved up; ▼ means it moved down.",
+  mlPanel:
+    "The ML pillar is a statistical model that looks at past financial and price data and estimates, historically, how likely a stock was to beat the market over the following year. Initialize downloads about 10 years of prices and statements, trains the model and tests it on years it has not seen. You can skip this: the ML pillar then shows N/A and the other pillars still work. Model estimates, not advice.",
+  mlEmptyState:
+    "Initialize downloads 10 years of prices and statements, trains the model, and shows how well it predicted past years. You can skip this step — the ML pillar then simply shows N/A and the ranking uses the other pillars.",
+  mlAuc:
+    "AUC measures how well the model ranked winners above losers in a past year it had not seen. 0.5 is a coin flip, 1.0 would be perfect. A value like 0.60 means the model historically had only a slight edge. Past accuracy does not guarantee future results.",
+  mlQualityGate:
+    "The quality gate is the minimum average AUC (0.65) the model must reach before it is used in the ranking by default. Below the gate its signal is considered too weak to trust, so it is switched off unless you choose to override it.",
+  mlYearChart:
+    "One bar per test year: the model was trained only on earlier years and then scored on that year. Bars above the quality-gate line did well; bars near the coin-flip line (0.5) were no better than guessing. N/A means that year had only winners or only losers, so AUC cannot be computed.",
+  mlFeatureImportance:
+    "The ten inputs the model relied on most, as a share of its decisions. A high share means the model used that input a lot, not that it causes a stock to rise. Importances describe the past fit, not future behaviour.",
+  mlUseModel:
+    "Turn this on to include the ML pillar in each stock's composite score. When it is off, the pillar shows N/A and the other pillars are re-weighted. If the model is below the quality gate you can still choose to use it, but its historical edge was weak. Model estimates, not advice.",
   priceChart:
     "The line shows the adjusted close price (splits and dividends handled). Ranges from 1 month up to 5 and 10 years are available; long ranges are thinned for display. A table of the most recent data points follows the chart for screen readers.",
   priceChartCompany:

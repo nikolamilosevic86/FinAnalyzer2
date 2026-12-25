@@ -673,3 +673,54 @@ async def test_pause_holds_every_lane_and_resume_completes(db_session: AsyncSess
         await asyncio.sleep(0.01)
 
     assert controller.status().state is PipelineState.COMPLETED
+
+
+async def test_ml_scope_runs_only_the_data_the_model_needs(db_session: AsyncSession) -> None:
+    recorder, prices, news, quotes = Recorder(), FakePrices(), FakeNews(), FakeQuotes()
+    ml_calls: list[int] = []
+
+    async def ml(session: AsyncSession) -> dict[str, Any]:
+        ml_calls.append(1)
+        return {"status": "ok", "tickers_scored": 4}
+
+    controller = PipelineController(
+        make_runner(
+            _factory(db_session),
+            _deps(recorder, prices, news, analyst_provider=quotes, ml_job=ml),
+            scope="ml",
+        )
+    )
+
+    status = await _run_to_end(controller)
+
+    assert status.state is PipelineState.COMPLETED
+    assert [stage.name for stage in status.stages] == [
+        "universe",
+        "prices",
+        "statements",
+        "derived",
+        "ml",
+        "scoring",
+    ]
+    assert news.batches == []
+    assert quotes.analyst_calls == []
+    assert recorder.sentiment_calls == 0
+    assert ml_calls == [1]
+    assert _stage(status, "ml").status == "done"
+    assert recorder.scoring_calls == 1  # no interim runs: only the final ranking
+
+
+async def test_ml_below_gate_is_a_finished_stage_with_a_message(db_session: AsyncSession) -> None:
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+
+    async def ml(session: AsyncSession) -> dict[str, Any]:
+        return {"status": "below_gate", "reason": "model did not pass the AUC gate (auc=0.540)"}
+
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news, ml_job=ml), scope="ml")
+    )
+
+    status = await _run_to_end(controller)
+
+    assert _stage(status, "ml").status == "done"
+    assert status.state is PipelineState.COMPLETED

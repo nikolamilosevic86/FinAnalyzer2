@@ -35,6 +35,7 @@ from app.db.models import (
     ValuationGraham,
 )
 from app.indicators import PricePoint, annualized_volatility
+from app.ml.settings import load_gate_state
 from app.scoring.pipeline import AnalystInputs, TickerInputs, compute_pillar_scores
 from app.scoring.runner import run_scoring
 
@@ -152,7 +153,9 @@ async def _sentiment_items(session: AsyncSession, since: datetime) -> dict[str, 
 
 
 async def _ml_probabilities(session: AsyncSession) -> dict[str, dict[str, float]]:
-    """Ticker → model → latest stored probability."""
+    """Ticker → model → latest stored probability (empty when the model is not in use)."""
+    if not (await load_gate_state(session)).in_use:
+        return {}
     rows = await session.execute(
         select(ModelOutput.ticker, ModelOutput.model_name, ModelOutput.probability).order_by(
             ModelOutput.run_at.desc()

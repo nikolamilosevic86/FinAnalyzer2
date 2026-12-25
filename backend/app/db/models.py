@@ -268,6 +268,34 @@ class ModelOutput(Base):
     features_json: Mapped[JSONDict | None] = mapped_column(JSON)
 
 
+class MlTrainingRun(Base):
+    """One ML training attempt: its validation report and whether outputs were written."""
+
+    __tablename__ = "ml_training_run"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    trained_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    as_of: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20))  # ok | below_gate | skipped
+    passed_gate: Mapped[bool] = mapped_column(Boolean, default=False)
+    model_name: Mapped[str] = mapped_column(String(100))
+    model_version: Mapped[str | None] = mapped_column(String(100))
+    mean_auc: Mapped[float | None] = mapped_column(Numeric(8, 6))
+    rows_train: Mapped[int] = mapped_column(Integer, default=0)
+    tickers_scored: Mapped[int] = mapped_column(Integer, default=0)
+    reason: Mapped[str | None] = mapped_column(Text)
+    report_json: Mapped[JSONDict | None] = mapped_column(JSON)
+
+
+class AppSetting(Base):
+    """A small key → JSON user setting (single-user v1, no auth)."""
+
+    __tablename__ = "app_setting"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[JSONDict] = mapped_column(JSON)
+
+
 class Score(Base):
     """One pillar's score for one ticker in one run."""
 

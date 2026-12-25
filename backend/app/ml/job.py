@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import uuid
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
@@ -38,6 +39,7 @@ from app.db.models import (
     BondYield,
     Company,
     FundamentalsSnapshot,
+    MlTrainingRun,
     ModelOutput,
     PriceDaily,
     Statement,
@@ -50,8 +52,8 @@ from app.ml.features import (
     build_feature_row,
 )
 from app.ml.infer import InferenceError, PredictionOutput, predict_batch
-from app.ml.registry import ModelArtifact, RegistrationError, register_model, should_register
-from app.ml.train import FoldMetrics, TrainError, build_labels, walk_forward_train
+from app.ml.registry import AUC_GATE, ModelArtifact, should_register
+from app.ml.train import FoldMetrics, FoldResult, TrainError, build_labels, walk_forward_train
 
 logger = get_logger(__name__)
 
@@ -79,6 +81,8 @@ _REVENUE_CONCEPTS = ("Revenues", "RevenueFromContractWithCustomerExcludingAssess
 # Random Forest hyper-parameters mirror ``train.walk_forward_train``.
 _RF_MIN_SAMPLES_LEAF = 5
 _RF_RANDOM_STATE = 42
+# Feature importances kept in the report.
+_TOP_FEATURES = 10
 
 
 @dataclass(frozen=True)
@@ -146,6 +150,8 @@ class _Outcome:
     artifact: ModelArtifact | None = None
     predictions: list[PredictionOutput] = field(default_factory=list)
     as_of_by_ticker: dict[str, date] = field(default_factory=dict)
+    passed_gate: bool = False
+    report: dict[str, Any] = field(default_factory=dict)
 
 
 def _finite(value: Any) -> float | None:
@@ -356,6 +362,36 @@ def _skipped(reason: str, rows_train: int = 0, auc: float | None = None) -> _Out
     return _Outcome(status="skipped", reason=reason, rows_train=rows_train, auc=auc)
 
 
+def _report(
+    model: RandomForestClassifier, matrix: FeatureMatrix, y: np.ndarray, folds: list[FoldResult]
+) -> dict[str, Any]:
+    """JSON validation report: per-year walk-forward metrics and top feature importances."""
+    importances = sorted(
+        zip(matrix.columns, (float(v) for v in model.feature_importances_), strict=True),
+        key=lambda pair: pair[1],
+        reverse=True,
+    )[:_TOP_FEATURES]
+    return {
+        "positive_rate": float(np.mean(y)),
+        "folds": [
+            {
+                "train_year": f.metrics.train_year,
+                "test_year": f.metrics.test_year,
+                "auc": f.metrics.auc,
+                "accuracy": f.metrics.accuracy,
+                "precision": f.metrics.precision,
+                "recall": f.metrics.recall,
+                "n_train": f.metrics.n_train,
+                "n_test": f.metrics.n_test,
+            }
+            for f in folds
+        ],
+        "feature_importance": [
+            {"feature": name, "importance": value} for name, value in importances
+        ],
+    }
+
+
 def _run_pipeline(
     histories: list[TickerHistory],
     bond_yields: list[tuple[date, float]],
@@ -392,12 +428,7 @@ def _run_pipeline(
     if not evaluable:
         return _skipped("no walk-forward fold has a defined AUC", rows_train=len(labeled))
     mean_auc = sum(float(f.auc) for f in evaluable if f.auc is not None) / len(evaluable)
-    if not should_register(evaluable, incumbent_auc=None):
-        return _skipped(
-            f"model did not pass the AUC gate (auc={mean_auc:.3f})",
-            rows_train=len(labeled),
-            auc=mean_auc,
-        )
+    passed_gate = should_register(evaluable, incumbent_auc=None)
 
     score_rows = build_panel_rows(
         histories, [as_of], bond_yields=bond_yields, snapshot_overrides=snapshots
@@ -405,18 +436,15 @@ def _run_pipeline(
     if not score_rows:
         return _skipped("no active ticker has a fresh price and fundamentals to score")
 
-    try:
-        registered = register_model(
-            model_name=MODEL_NAME,
-            folds=evaluable,
-            feature_set_version=FEATURE_SET_VERSION,
-            incumbent_auc=None,
-            trained_at=as_of,
-        )
-    except RegistrationError as exc:
-        return _skipped(str(exc), rows_train=len(labeled), auc=mean_auc)
-    suffix = registered.model_version.rsplit("-", 1)[-1]
-    artifact = replace(registered, model_version=f"{MODEL_NAME}-{as_of:%Y%m%d}-{suffix}")
+    suffix = uuid.uuid4().hex[:8]
+    artifact = ModelArtifact(
+        model_name=MODEL_NAME,
+        model_version=f"{MODEL_NAME}-{as_of:%Y%m%d}-{suffix}",
+        feature_set_version=FEATURE_SET_VERSION,
+        mean_auc=mean_auc,
+        fold_metrics=list(evaluable),
+        trained_at=as_of,
+    )
 
     model = RandomForestClassifier(
         n_estimators=n_estimators,
@@ -430,14 +458,21 @@ def _run_pipeline(
         predictions = predict_batch(model, artifact, _matrix(score_rows))
     except InferenceError as exc:
         return _skipped(f"inference failed: {exc}", rows_train=len(labeled), auc=mean_auc)
+    reason = (
+        None
+        if passed_gate
+        else f"model did not pass the AUC gate (auc={mean_auc:.3f}, gate={AUC_GATE})"
+    )
     return _Outcome(
-        status="ok",
-        reason=None,
+        status="ok" if passed_gate else "below_gate",
+        reason=reason,
         rows_train=len(labeled),
         auc=mean_auc,
         artifact=artifact,
         predictions=predictions,
         as_of_by_ticker={r.ticker: r.as_of for r in score_rows},
+        passed_gate=passed_gate,
+        report=_report(model, train_matrix, y, folds),
     )
 
 
@@ -586,6 +621,28 @@ async def _replace_outputs(
     await session.commit()
 
 
+async def _record_run(
+    session: AsyncSession, outcome: _Outcome, day: date, now: datetime, scored: int
+) -> None:
+    """Store the training attempt and its validation report (every status)."""
+    session.add(
+        MlTrainingRun(
+            trained_at=now,
+            as_of=day,
+            status=outcome.status,
+            passed_gate=outcome.passed_gate,
+            model_name=MODEL_NAME,
+            model_version=outcome.artifact.model_version if outcome.artifact else None,
+            mean_auc=outcome.auc,
+            rows_train=outcome.rows_train,
+            tickers_scored=scored,
+            reason=outcome.reason,
+            report_json=outcome.report or None,
+        )
+    )
+    await session.commit()
+
+
 def _result(outcome: _Outcome, scored: int) -> dict[str, Any]:
     return {
         "status": outcome.status,
@@ -616,11 +673,14 @@ async def ml_scoring_job(
             ``train.walk_forward_train``'s fixed 200).
 
     Returns:
-        JSON-able dict: ``status`` (``ok``/``skipped``), ``reason`` (None
-        when ok), ``rows_train``, ``tickers_scored``, ``auc`` (mean
-        out-of-sample walk-forward AUC) and ``model_version``. Insufficient
-        history or a failed AUC gate returns ``skipped`` and writes nothing,
-        so previous outputs stay untouched.
+        JSON-able dict: ``status`` (``ok`` = trained and passed the AUC gate,
+        ``below_gate`` = trained but under the gate, ``skipped`` = not
+        trained), ``reason``, ``rows_train``, ``tickers_scored``, ``auc``
+        (mean out-of-sample walk-forward AUC) and ``model_version``. Every
+        attempt stores an :class:`MlTrainingRun` report. A skipped attempt
+        (too little history) leaves previous outputs untouched; whether a
+        below-gate model is *used* is decided at read time
+        (:mod:`app.ml.settings`).
     """
     now = datetime.now(UTC)
     day = as_of or now.date()
@@ -635,20 +695,16 @@ async def ml_scoring_job(
         )
 
     scored = len(outcome.predictions)
-    if outcome.status == "ok":
+    if outcome.artifact is not None:
         await _replace_outputs(session, outcome, day, datetime.combine(day, now.timetz()))
-        logger.info(
-            "ml_scoring_job_finished",
-            tickers_scored=scored,
-            rows_train=outcome.rows_train,
-            auc=outcome.auc,
-            model_version=outcome.artifact.model_version if outcome.artifact else None,
-        )
-    else:
-        logger.warning(
-            "ml_scoring_job_skipped",
-            reason=outcome.reason,
-            rows_train=outcome.rows_train,
-            auc=outcome.auc,
-        )
+    await _record_run(session, outcome, day, now, scored)
+    log = logger.info if outcome.status == "ok" else logger.warning
+    log(
+        "ml_scoring_job_finished",
+        status=outcome.status,
+        reason=outcome.reason,
+        tickers_scored=scored,
+        rows_train=outcome.rows_train,
+        auc=outcome.auc,
+    )
     return _result(outcome, scored)

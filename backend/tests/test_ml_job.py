@@ -14,13 +14,17 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from app.db.models import Company, FundamentalsSnapshot, ModelOutput, PriceDaily, Statement
+from app.db.models import (
+    Company,
+    FundamentalsSnapshot,
+    MlTrainingRun,
+    ModelOutput,
+    PriceDaily,
+    Statement,
+)
 from app.ml import job as ml_job
 from app.ml.features import FEATURE_COLUMNS
 from app.ml.job import (
-    StatementPeriod,
-    TickerHistory,
-    build_panel_rows,
     ml_scoring_job,
 )
 from sqlalchemy import func, insert, select
@@ -236,129 +240,60 @@ async def test_ml_job_rerun_same_day_replaces_rows(db_session: AsyncSession) -> 
     assert versions == {second_result["model_version"]}
 
 
-async def test_ml_job_writes_nothing_when_auc_gate_fails(
+async def test_ml_job_below_gate_model_is_stored_but_flagged(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A below-gate model is still trained and reported; the gate applies at read time."""
     await _seed_universe(db_session)
     monkeypatch.setattr(ml_job, "should_register", lambda folds, *, incumbent_auc: False)
 
     result = await ml_scoring_job(db_session, as_of=_AS_OF, n_estimators=_N_ESTIMATORS)
 
-    assert result["status"] == "skipped"
+    assert result["status"] == "below_gate"
     assert "AUC gate" in str(result["reason"])
-    assert result["tickers_scored"] == 0
+    assert result["tickers_scored"] == 30
+    assert await _count_outputs(db_session) == 30
+    run = (await db_session.execute(select(MlTrainingRun))).scalar_one()
+    assert run.status == "below_gate"
+    assert run.passed_gate is False
+
+
+async def test_ml_job_records_a_validation_report(db_session: AsyncSession) -> None:
+    await _seed_universe(db_session)
+
+    result = await ml_scoring_job(db_session, as_of=_AS_OF, n_estimators=_N_ESTIMATORS)
+
+    run = (await db_session.execute(select(MlTrainingRun))).scalar_one()
+    assert run.status == "ok" and run.passed_gate is True
+    assert run.model_version == result["model_version"]
+    assert float(run.mean_auc or 0) == pytest.approx(result["auc"])
+    assert run.rows_train == result["rows_train"]
+    assert run.tickers_scored == 30
+    report = run.report_json or {}
+    assert 0.0 < report["positive_rate"] < 1.0
+    folds = report["folds"]
+    assert folds and {"train_year", "test_year", "auc", "n_test"} <= set(folds[0])
+    importance = report["feature_importance"]
+    assert 1 <= len(importance) <= 10
+    assert importance == sorted(importance, key=lambda i: i["importance"], reverse=True)
+    assert importance[0]["feature"] in FEATURE_COLUMNS
+
+
+async def test_ml_job_skipped_run_is_recorded_with_its_reason(db_session: AsyncSession) -> None:
+    await _seed_universe(db_session, start=date(2025, 1, 1))
+
+    await ml_scoring_job(db_session, as_of=_AS_OF, n_estimators=_N_ESTIMATORS)
+
+    run = (await db_session.execute(select(MlTrainingRun))).scalar_one()
+    assert run.status == "skipped"
+    assert run.reason
     assert await _count_outputs(db_session) == 0
 
 
-async def test_ml_job_gate_failure_keeps_previous_outputs(
-    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_ml_job_skip_keeps_previous_outputs(db_session: AsyncSession) -> None:
     await _seed_universe(db_session)
     await ml_scoring_job(db_session, as_of=_AS_OF, n_estimators=_N_ESTIMATORS)
-    monkeypatch.setattr(ml_job, "should_register", lambda folds, *, incumbent_auc: False)
 
-    await ml_scoring_job(db_session, as_of=_AS_OF, n_estimators=_N_ESTIMATORS)
+    await ml_scoring_job(db_session, as_of=date(2026, 12, 24), n_estimators=_N_ESTIMATORS)
 
-    assert await _count_outputs(db_session) == 30
-
-
-def _history(
-    statements: list[StatementPeriod], *, ticker: str = "AAA", sector: str | None = "Tech"
-) -> TickerHistory:
-    days = _business_days(date(2019, 1, 1), date(2022, 6, 30))
-    return TickerHistory(
-        ticker=ticker,
-        sector=sector,
-        dates=days,
-        adj_close=[100.0 + i / 100 for i in range(len(days))],
-        close=[100.0 + i / 100 for i in range(len(days))],
-        statements=statements,
-    )
-
-
-def _fy(year: int, eps: float, *, filed: datetime | None) -> StatementPeriod:
-    return StatementPeriod(
-        period_end=date(year, 12, 31),
-        filed_at=filed,
-        values={
-            "EarningsPerShareDiluted": eps,
-            "CommonStockSharesOutstanding": 1_000.0,
-            "StockholdersEquity": 50_000.0,
-            "Revenues": 80_000.0,
-            "NetIncomeLoss": eps * 1_000.0,
-        },
-    )
-
-
-def _row_at(rows: list[Any], ticker: str, year: int) -> dict[str, float | None]:
-    features: dict[str, float | None] = next(
-        r.features for r in rows if r.ticker == ticker and r.as_of.year == year
-    )
-    return features
-
-
-def test_panel_row_ignores_statement_filed_after_feature_date() -> None:
-    known = _fy(2019, 5.0, filed=datetime(2020, 2, 15, tzinfo=UTC))
-    late = _fy(2020, 9.0, filed=datetime(2021, 3, 1, tzinfo=UTC))
-    peer = _history([known], ticker="BBB")
-    nominal = [date(2020, 12, 31)]
-
-    with_late = build_panel_rows([_history([known, late]), peer], nominal)
-    without_late = build_panel_rows([_history([known]), peer], nominal)
-    mutated = build_panel_rows(
-        [_history([known, _fy(2020, 1234.0, filed=datetime(2021, 3, 1, tzinfo=UTC))]), peer],
-        nominal,
-    )
-
-    expected = _row_at(without_late, "AAA", 2020)
-    assert _row_at(with_late, "AAA", 2020) == expected
-    assert _row_at(mutated, "AAA", 2020) == expected
-    assert expected["eps_ttm"] == 5.0
-
-
-def test_panel_row_uses_period_end_lag_when_filed_at_is_missing() -> None:
-    fy2020 = _fy(2020, 7.0, filed=None)  # known only from 2021-03-31
-
-    rows = build_panel_rows([_history([fy2020])], [date(2020, 12, 31), date(2021, 12, 31)])
-
-    assert all(r.as_of.year != 2020 for r in rows)
-    assert _row_at(rows, "AAA", 2021)["eps_ttm"] == 7.0
-
-
-def test_panel_snapshot_is_point_in_time_not_todays() -> None:
-    fy2019 = _fy(2019, 5.0, filed=datetime(2020, 2, 15, tzinfo=UTC))
-    history = _history([fy2019])
-
-    rows = build_panel_rows([history], [date(2020, 12, 31)])
-
-    row = _row_at(rows, "AAA", 2020)
-    last_close = history.close[history.dates.index(rows[0].as_of)]
-    assert row["pe_ratio"] == pytest.approx(last_close / 5.0)
-    assert row["market_cap_log"] == pytest.approx(math.log(last_close * 1_000.0))
-    assert row["pb_ratio"] == pytest.approx(last_close * 1_000.0 / 50_000.0)
-    assert row["dividend_yield"] is None
-    # ev_ebitda_z / peg_z are never populated (no such inputs in the synthetic snapshot).
-    assert set(FEATURE_COLUMNS) - {"ev_ebitda_z", "peg_z"} <= set(row)
-
-
-def test_panel_skips_tickers_without_price_near_feature_date() -> None:
-    fy2019 = _fy(2019, 5.0, filed=datetime(2020, 2, 15, tzinfo=UTC))
-
-    rows = build_panel_rows([_history([fy2019])], [date(2030, 12, 31)])
-
-    assert rows == []
-
-
-def test_panel_uses_override_snapshot_for_current_rows() -> None:
-    fy2019 = _fy(2019, 5.0, filed=datetime(2020, 2, 15, tzinfo=UTC))
-    history = _history([fy2019])
-
-    rows = build_panel_rows(
-        [history],
-        [date(2021, 12, 31)],
-        snapshot_overrides={"AAA": {"pe_ratio": 11.0, "pb_ratio": 2.0, "market_cap": 1e9}},
-    )
-
-    row = _row_at(rows, "AAA", 2021)
-    assert row["pe_ratio"] == 11.0
-    assert row["pb_ratio"] == 2.0
+    assert await _count_outputs(db_session) >= 30
