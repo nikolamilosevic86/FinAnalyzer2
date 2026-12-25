@@ -9,7 +9,11 @@ database (and therefore on the dashboard) as soon as each batch is downloaded:
   no coverage), Yahoo for European names;
 - **derived** — valuation ratios per batch as soon as that batch's prices and
   statements are stored, plus periodic interim scoring runs;
-- **news** → **sentiment** — headlines, scored while later batches download.
+- **news** → **sentiment** — headlines, scored while later batches download;
+- **history** — the ML model's clean training history (monthly prices back to the
+  listing, split events, first-reported SEC facts). An "ML model" run refreshes it
+  for every ticker; a full refresh only for tickers whose history is missing or
+  ends before last month (new splits and completed months).
 
 Each lane fetches a batch concurrently (bounded, with exponential-backoff
 retries for transient errors — see :mod:`app.sync.prefetch`), then writes it in
@@ -34,6 +38,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
 from app.db.models import Company, PriceDaily
+from app.ml.history import (
+    stale_history_tickers,
+    store_first_reported_facts,
+    store_monthly_history,
+)
 from app.pipeline.controller import PipelineStopped, RunContext
 from app.sync.derived_fundamentals import derive_fundamentals
 from app.sync.domains import sync_analyst_data
@@ -63,12 +72,13 @@ STAGES: list[tuple[str, str]] = [
     ("analysts", "Analyst ratings"),
     ("news", "News"),
     ("sentiment", "News sentiment"),
+    ("history", "ML training history"),
     ("ml", "ML model"),
     ("scoring", "Scoring & ranking"),
 ]
 
 # Stages of the "ML model" run: only the data the model trains on, then the model.
-ML_STAGE_NAMES = ("universe", "prices", "statements", "derived", "ml", "scoring")
+ML_STAGE_NAMES = ("universe", "prices", "statements", "derived", "history", "ml", "scoring")
 ML_STAGES: list[tuple[str, str]] = [stage for stage in STAGES if stage[0] in ML_STAGE_NAMES]
 RunScope = Literal["full", "ml"]
 
@@ -96,6 +106,9 @@ class PipelineDeps:
     analyst_provider: Any | None = None
     quotes_provider: Any | None = None
     ml_job: JobFn | None = None
+    # ML training history (monthly prices + splits, first-reported SEC facts).
+    history_chart: Any | None = None
+    history_edgar: Any | None = None
     batch_size: int = DEFAULT_BATCH_SIZE
     eu_tickers: set[str] = field(default_factory=set)
     prices_concurrency: int = 8
@@ -152,14 +165,27 @@ async def _scope_tickers(shared: _Shared) -> list[str]:
     return result
 
 
-async def _needs_seed(shared: _Shared) -> bool:
-    """True when no index member exists yet (the universe was never seeded)."""
+async def _needs_seed(shared: _Shared, *, need_entry_dates: bool = False) -> bool:
+    """True when no index member exists yet (the universe was never seeded).
+
+    With ``need_entry_dates`` (ML runs), also when no S&P 500 member has its entry date:
+    the point-in-time training population would otherwise be empty after an upgrade.
+    """
 
     async def work(session: AsyncSession) -> bool:
         core = await session.scalar(
             select(func.count()).select_from(Company).where(scope_filter("core"))
         )
-        return not core
+        if not core:
+            return True
+        if not need_entry_dates:
+            return False
+        dated = await session.scalar(
+            select(func.count())
+            .select_from(Company)
+            .where(Company.is_sp500.is_(True), Company.sp500_added.is_not(None))
+        )
+        return not dated
 
     result: bool = await shared.with_session(work)
     return result
@@ -438,6 +464,91 @@ async def _derived_lane(
     ctx.finish_stage("derived")
 
 
+async def _history_targets(shared: _Shared, tickers: list[str], *, refresh_all: bool) -> list[str]:
+    """Tickers whose ML history to download: all, or those missing or older than last month."""
+    if refresh_all:
+        return tickers
+
+    async def work(session: AsyncSession) -> list[str]:
+        return await stale_history_tickers(session, tickers)
+
+    stale: list[str] = await shared.with_session(work)
+    return stale
+
+
+def _history_fetch(shared: _Shared) -> FetchFn:
+    """Monthly price history (+ first-reported SEC facts for US names) for one ticker."""
+    chart, edgar = shared.deps.history_chart, shared.deps.history_edgar
+    assert chart is not None and edgar is not None  # noqa: S101 - checked by the lane
+    deps = shared.deps
+
+    async def fetch(ticker: str) -> Any:
+        history = await fetch_with_retry(
+            chart.get_monthly_history,
+            ticker,
+            attempts=3,
+            base_delay=deps.base_delay,
+            sleep=asyncio.sleep,
+        )
+        facts: Any = None
+        if ticker not in shared.eu:
+            facts = await fetch_with_retry(
+                edgar.get_first_reported_facts,
+                ticker,
+                attempts=3,
+                base_delay=deps.base_delay,
+                sleep=asyncio.sleep,
+            )
+        if isinstance(history, Exception) and (facts is None or isinstance(facts, Exception)):
+            raise history
+        return (history, facts)
+
+    return fetch
+
+
+def _history_apply() -> ApplyFn:
+    async def apply(
+        session: AsyncSession, batch: list[str], results: dict[str, Any]
+    ) -> tuple[int, int]:
+        ok = bad = 0
+        for ticker in batch:
+            outcome = results.get(ticker)
+            if isinstance(outcome, Exception) or outcome is None:
+                bad += 1
+                continue
+            history, facts = outcome
+            if not isinstance(history, Exception):
+                await store_monthly_history(session, ticker, history)
+            if facts is not None and not isinstance(facts, Exception):
+                await store_first_reported_facts(session, ticker, facts)
+            ok += 1
+        await session.commit()
+        return ok, bad
+
+    return apply
+
+
+async def _history_lane(shared: _Shared, tickers: list[str], *, refresh_all: bool) -> None:
+    """Download the ML training history (all tickers for an ML run, missing ones otherwise)."""
+    deps, ctx = shared.deps, shared.ctx
+    if deps.history_chart is None or deps.history_edgar is None:
+        ctx.skip_stage("history", "ML history providers not configured")
+        return
+    targets = await _history_targets(shared, tickers, refresh_all=refresh_all)
+    if not targets:
+        ctx.skip_stage("history", "ML training history already downloaded")
+        return
+    await _fetch_lane(
+        shared,
+        "history",
+        targets,
+        fetch=_history_fetch(shared),
+        apply=_history_apply(),
+        concurrency=deps.statements_concurrency,
+        attempts=1,
+    )
+
+
 async def _ml_stage(shared: _Shared) -> None:
     """Train/apply the ML model before the final scoring; never fatal."""
     ctx, job = shared.ctx, shared.deps.ml_job
@@ -553,7 +664,7 @@ def make_runner(
 
         ctx.begin_stage("universe")
         ctx.set_message("Checking the company universe…")
-        if await _needs_seed(shared):
+        if await _needs_seed(shared, need_entry_dates=scope == "ml"):
             ctx.set_message("Building the company universe (first run)…")
             await shared.with_session(deps.seed_universe)
             ctx.finish_stage("universe")
@@ -609,6 +720,9 @@ def make_runner(
         )
         lanes: list[Awaitable[None]] = [
             _guarded(shared, "prices", prices, ready["prices"]),
+            _guarded(
+                shared, "history", _history_lane(shared, tickers, refresh_all=scope == "ml"), []
+            ),
             _guarded(shared, "statements", statements, ready["statements"]),
             _guarded(
                 shared,

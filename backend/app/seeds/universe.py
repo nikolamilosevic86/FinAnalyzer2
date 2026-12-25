@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import html as html_lib
 import re
+from datetime import date
 from typing import Any, Protocol
 
 import httpx
@@ -85,6 +86,7 @@ _NASDAQ100_PAGES: tuple[str, ...] = (
 _NASDAQ100_MIN_CONSTITUENTS = 80
 # Percent-encoded "&" — the REST API path segment is the page title.
 _SP500_PAGE = "List_of_S%26P_500_companies"
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _USER_AGENT = "FinAnalyzer2 research tool admin@finanalyzer2.dev"
 
 
@@ -361,7 +363,8 @@ def _parse_sp500(html: str) -> list[dict[str, Any]]:
         html: Wikimedia REST HTML of ``List_of_S&P_500_companies``.
 
     Returns:
-        Rows with EDGAR-normalized ``ticker`` and ``sector`` (None if blank).
+        Rows with EDGAR-normalized ``ticker``, ``sector`` (None if blank) and the
+        ISO index-entry date ``added`` (None when the cell is not a date).
     """
     tables = re.findall(r"<table[^>]*wikitable(.*?)</table>", html, flags=re.DOTALL | re.IGNORECASE)
     constituents: list[dict[str, Any]] = []
@@ -375,6 +378,7 @@ def _parse_sp500(html: str) -> list[dict[str, Any]]:
         ]
         symbol_col = _find_column(headers, ("symbol",))
         sector_col = _find_column(headers, ("gics sector",))
+        added_col = _find_column(headers, ("date added",))
         if symbol_col is None or sector_col is None:
             continue
         for body_row in table_rows[1:]:
@@ -384,10 +388,12 @@ def _parse_sp500(html: str) -> list[dict[str, Any]]:
             ]
             if len(cells) <= max(symbol_col, sector_col) or not cells[symbol_col]:
                 continue
+            added = cells[added_col] if added_col is not None and added_col < len(cells) else ""
             constituents.append(
                 {
                     "ticker": _normalize_us_ticker(cells[symbol_col]),
                     "sector": cells[sector_col] or None,
+                    "added": added[:10] if _ISO_DATE.fullmatch(added[:10]) else None,
                 }
             )
     return constituents
@@ -440,7 +446,9 @@ async def seed_universe(
 
     us_rows = await edgar.get_universe()
     eu_rows = await european.get_constituents()
-    sp500_sectors = await _load_sp500(sp500)
+    sp500_rows = await _load_sp500(sp500)
+    sp500_sectors = None if sp500_rows is None else {t: s for t, (s, _) in sp500_rows.items()}
+    sp500_added = {} if sp500_rows is None else {t: a for t, (_, a) in sp500_rows.items() if a}
     nasdaq100_members = await _load_nasdaq100(nasdaq100)
 
     existing = {row.ticker: row for row in (await session.execute(select(Company))).scalars().all()}
@@ -467,6 +475,9 @@ async def seed_universe(
         elif ticker not in existing:
             us_fields["is_nasdaq100"] = False
         _upsert(session, existing, ticker=ticker, fields=us_fields)
+        if sp500_sectors is not None:
+            # Set directly: a leaver's entry date must be cleared, which _upsert never does.
+            existing[ticker].sp500_added = sp500_added.get(ticker)
 
     for row in eu_rows:
         ticker = row["ticker"].upper()
@@ -505,8 +516,8 @@ async def seed_universe(
     )
 
 
-async def _load_sp500(source: SP500Source) -> dict[str, str | None] | None:
-    """Load S&P 500 membership as normalized ticker → GICS sector.
+async def _load_sp500(source: SP500Source) -> dict[str, tuple[str | None, date | None]] | None:
+    """Load S&P 500 membership as normalized ticker → (GICS sector, entry date).
 
     Returns:
         The membership map, or ``None`` when the source failed (the caller
@@ -517,7 +528,18 @@ async def _load_sp500(source: SP500Source) -> dict[str, str | None] | None:
     except ProviderError as exc:
         logger.warning("sp500_constituents_unavailable", error=str(exc))
         return None
-    return {_normalize_us_ticker(str(row["ticker"])): row.get("sector") for row in rows}
+    return {
+        _normalize_us_ticker(str(row["ticker"])): (row.get("sector"), _iso_date(row.get("added")))
+        for row in rows
+    }
+
+
+def _iso_date(value: Any) -> date | None:
+    """An ISO ``YYYY-MM-DD`` string as a date; anything else → None."""
+    try:
+        return date.fromisoformat(str(value)) if value else None
+    except ValueError:
+        return None
 
 
 async def _load_nasdaq100(source: Nasdaq100Source) -> set[str] | None:

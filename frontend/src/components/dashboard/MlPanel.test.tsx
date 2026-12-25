@@ -72,6 +72,48 @@ function makeModel(overrides: Partial<MlModel> = {}): MlModel {
   };
 }
 
+/** Fields added by the v2 model; absent in older stored reports. */
+const V2_FIELDS: Partial<MlModel> = {
+  model_name: "random_forest",
+  model_version: "v2",
+  gate_auc: 0.53,
+  gate: { min_mean_auc: 0.53, min_win_share: 0.7, min_mean_spread: 0 },
+  mean_auc: 0.556,
+  win_share: 0.8,
+  mean_spread: -0.004,
+  label_definition: "1-year total return ≥ 10%",
+  training_population:
+    "S&P 500 members at each month-end (point-in-time), monthly snapshots since 2010",
+  feature_set_version: "features-v2",
+  feature_count: 42,
+  folds: [
+    {
+      train_year: 2018,
+      test_year: 2019,
+      auc: 0.56,
+      accuracy: 0.6,
+      precision: 0.6,
+      recall: 0.5,
+      n_train: 1000,
+      n_test: 400,
+      top_bottom_spread: 0.042,
+      months: 12,
+    },
+    {
+      train_year: 2019,
+      test_year: 2020,
+      auc: 0.49,
+      accuracy: 0.5,
+      precision: 0.5,
+      recall: 0.5,
+      n_train: 1400,
+      n_test: 300,
+      top_bottom_spread: null,
+      months: 12,
+    },
+  ],
+};
+
 function makeMl(overrides: Partial<MlStatus> = {}): MlStatus {
   return {
     settings: { enabled: true, override_gate: false },
@@ -388,6 +430,98 @@ describe("MlPanel", () => {
     expect(
       screen.queryByRole("switch", { name: /even though it is below/i }),
     ).toBeNull();
+  });
+
+  it("lists the three gate criteria with value, threshold and verdict text", async () => {
+    stubApi(makeMl({ model: makeModel(V2_FIELDS) }));
+    renderWithClient(<MlPanel />);
+    const list = await screen.findByRole("list", {
+      name: /quality gate checklist/i,
+    });
+    const items = within(list).getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(items[0]).toHaveTextContent("Mean AUC");
+    expect(items[0]).toHaveTextContent("0.56");
+    expect(items[0]).toHaveTextContent("≥ 0.53");
+    expect(items[0]).toHaveTextContent("Passed");
+    expect(items[1]).toHaveTextContent("Years better than a coin flip");
+    expect(items[1]).toHaveTextContent("80.0%");
+    expect(items[1]).toHaveTextContent("≥ 70.0%");
+    expect(items[1]).toHaveTextContent("Passed");
+    expect(items[2]).toHaveTextContent("Top-vs-bottom 10% return spread");
+    expect(items[2]).toHaveTextContent("-0.4%");
+    expect(items[2]).toHaveTextContent("> 0.0%");
+    expect(items[2]).toHaveTextContent("Failed");
+  });
+
+  it("shows N/A with a reason for gate criteria an older report lacks", async () => {
+    stubApi(makeMl({ model: makeModel() }));
+    renderWithClient(<MlPanel />);
+    const list = await screen.findByRole("list", {
+      name: /quality gate checklist/i,
+    });
+    const items = within(list).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("≥ 0.65");
+    expect(items[0]).toHaveTextContent("Passed");
+    expect(items[1]).toHaveTextContent(/N\/A — not recorded/);
+    expect(items[2]).toHaveTextContent(/N\/A — not recorded/);
+    expect(items[1]).not.toHaveTextContent(/Passed|Failed/);
+  });
+
+  it("explains the gate criteria with HowToRead next to each item", async () => {
+    stubApi(makeMl({ model: makeModel(V2_FIELDS) }));
+    renderWithClient(<MlPanel />);
+    const list = await screen.findByRole("list", {
+      name: /quality gate checklist/i,
+    });
+    const items = within(list).getAllByRole("listitem");
+    await userEvent.click(
+      within(items[2] as HTMLElement).getByRole("button", {
+        name: "How to read this",
+      }),
+    );
+    expect(await screen.findByText(HELP.mlSpread)).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(
+      within(items[1] as HTMLElement).getByRole("button", {
+        name: "How to read this",
+      }),
+    );
+    expect(await screen.findByText(HELP.mlWinShare)).toBeVisible();
+  });
+
+  it("describes what the model predicts and what it was trained on", async () => {
+    stubApi(makeMl({ model: makeModel(V2_FIELDS) }));
+    renderWithClient(<MlPanel />);
+    expect(
+      await screen.findByText("Predicts: 1-year total return ≥ 10%"),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/^Trained on: S&P 500 members at each month-end/),
+    ).toBeVisible();
+  });
+
+  it("shows N/A for the prediction target of an older report", async () => {
+    stubApi(makeMl({ model: makeModel() }));
+    renderWithClient(<MlPanel />);
+    expect(
+      await screen.findByText(/^Predicts: N\/A — not recorded/),
+    ).toBeVisible();
+    expect(screen.getByText(/^Trained on: N\/A — not recorded/)).toBeVisible();
+  });
+
+  it("includes the per-year spread in the chart label and data table", async () => {
+    stubApi(makeMl({ model: makeModel(V2_FIELDS) }));
+    renderWithClient(<MlPanel />);
+    const chart = await screen.findByRole("img", {
+      name: /AUC per test year/i,
+    });
+    expect(chart).toHaveAccessibleName(
+      /2019 0\.56, spread \+4\.2%.*2020 0\.49, spread N\/A/,
+    );
+    expect(chart).toHaveAccessibleName(/quality gate 0\.53/);
+    const table = screen.getByRole("table", { name: /AUC per test year/i });
+    expect(table).toHaveTextContent("0.56, spread +4.2%");
   });
 
   it("has HowToRead help for the panel", async () => {

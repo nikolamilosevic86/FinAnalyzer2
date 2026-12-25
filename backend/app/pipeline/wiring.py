@@ -45,10 +45,12 @@ async def build_default_runner(
     async def seed(session: AsyncSession) -> int:
         return await seed_universe(session)
 
+    # One EDGAR client (one 10 req/s limiter): the statements and history lanes run together.
+    edgar = EdgarProvider()
     deps = PipelineDeps(
         seed_universe=seed,
         price_provider=_price_chain(),
-        us_statement_provider=EdgarProvider(),
+        us_statement_provider=edgar,
         eu_statement_provider=YahooStatementsProvider(),
         dividends_provider=YahooChartProvider(),
         news_provider=_news_chain(),
@@ -57,6 +59,8 @@ async def build_default_runner(
         analyst_provider=_analyst_chain(),
         quotes_provider=YahooQuoteProvider(),
         ml_job=ml_scoring_job,
+        history_chart=YahooChartProvider(),
+        history_edgar=edgar,
         eu_tickers=eu,
     )
     return make_runner(factory, deps, scope=scope)

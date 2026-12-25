@@ -30,7 +30,7 @@ The composite score aggregates **six pillars**, each explainable down to its raw
 
 | Pillar | Weight | Method |
 |---|---|---|
-| ML long-horizon classifier | 25% | Random Forest (modernized from [Milosevic 2016, arXiv:1603.00751](https://arxiv.org/abs/1603.00751)): predicts P(price ≥ +10% in 1y) from the paper's 8 indicators plus sector-relative valuation, quality, growth, momentum, and risk features |
+| ML long-horizon classifier | 25% | Random Forest (modernized from [Milosevic 2016, arXiv:1603.00751](https://arxiv.org/abs/1603.00751)): predicts P(1-year total return ≥ 10%) from the paper's 8 indicators plus value, quality, growth, momentum and risk factors. Trained on monthly point-in-time snapshots since 2010 (first-reported SEC filings, point-in-time S&P 500 membership) with walk-forward validation; see [ML pipeline](docs/ml-pipeline.md) |
 | Quality & financial health | 22% | Piotroski F-Score, Altman Z-Score, sector-relative profitability |
 | Intrinsic value (Graham) | 16% | Benjamin Graham's revised formula V = [EPS × (8.5 + 2g) × 4.4] / Y with margin of safety — an absolute-valuation anchor |
 | Value | 12% | Sector-relative valuation multiples (P/E, P/B, P/S, EV/EBITDA, …) |
@@ -188,7 +188,7 @@ The documentation is a linked series of topic files — start at **[docs/index.m
 | [Architecture](docs/architecture.md) | System components, module layout, error contract, tech decisions |
 | [Data sources & pipeline](docs/data-sources.md) | Providers, rate limits, contract tests, storage schema, ingestion jobs |
 | [Ranking methodology](docs/methodology.md) | The six scoring pillars, composite formula, grades, validation harness |
-| [ML & NLP pipeline](docs/ml-pipeline.md) | Feature store, model lifecycle, sentiment models, narrative engine |
+| [ML & NLP pipeline](docs/ml-pipeline.md) | ML model (data, features, validation, quality gate, results, limitations), sentiment models, narrative engine |
 | [API reference](docs/api.md) | REST endpoints, RFC 7807 errors, correlation IDs |
 | [Operations](docs/operations.md) | Deployment, configuration, scheduled jobs, admin, troubleshooting |
 | [Decisions & risks](docs/decisions.md) | Locked decisions log and risk register |

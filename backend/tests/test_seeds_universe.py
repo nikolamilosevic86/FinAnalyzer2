@@ -423,3 +423,24 @@ async def test_nasdaq100_source_failure_keeps_existing_flags(db_session: AsyncSe
     assert msft is not None and nvda is not None
     assert msft.is_nasdaq100 is True
     assert nvda.is_nasdaq100 is False
+
+
+async def test_sp500_entry_date_is_stored_and_cleared_for_leavers(db_session: AsyncSession) -> None:
+    """``sp500_added`` is the index-entry date; a company that left the index loses it."""
+    from datetime import date
+
+    db_session.add(
+        Company(ticker="MSFT", name="Microsoft", currency="USD", sp500_added=date(1994, 6, 1))
+    )
+    await db_session.commit()
+    sp500 = StubSP500(
+        [{"ticker": "NVDA", "sector": "Information Technology", "added": "2001-11-30"}]
+    )
+
+    await seed_universe(db_session, edgar=StubEdgar(), european=StubEuropean(), sp500=sp500)
+    nvda = await db_session.get(Company, "NVDA")
+    msft = await db_session.get(Company, "MSFT")
+
+    assert nvda is not None and msft is not None
+    assert nvda.sp500_added == date(2001, 11, 30)
+    assert msft.sp500_added is None

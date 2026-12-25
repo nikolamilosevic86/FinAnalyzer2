@@ -49,6 +49,8 @@ class Company(Base):
     industry: Mapped[str | None] = mapped_column(String(100))
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     is_sp500: Mapped[bool] = mapped_column(Boolean, default=False)
+    # S&P 500 entry date (point-in-time membership for ML training); None if not a member.
+    sp500_added: Mapped[date | None] = mapped_column(Date)
     is_nasdaq100: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     is_eurostoxx50: Mapped[bool] = mapped_column(Boolean, default=False)
     is_dax: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -287,6 +289,60 @@ class MlTrainingRun(Base):
     tickers_scored: Mapped[int] = mapped_column(Integer, default=0)
     reason: Mapped[str | None] = mapped_column(Text)
     report_json: Mapped[JSONDict | None] = mapped_column(JSON)
+
+
+class MlPriceMonthly(Base):
+    """One month of long price history for ML training (Yahoo monthly chart, ``range=max``).
+
+    ``close`` is split-adjusted to today's share basis, ``adj_close`` is also
+    dividend-adjusted (total-return series), ``dividend`` is the cash paid per share
+    in the month (today's basis). All in the listing currency.
+    """
+
+    __tablename__ = "ml_price_monthly"
+    __table_args__ = (UniqueConstraint("ticker", "month", name="uq_ml_price_monthly_ticker_month"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ticker: Mapped[str] = mapped_column(String(20), ForeignKey("company.ticker"), index=True)
+    month: Mapped[date] = mapped_column(Date)
+    close: Mapped[float] = mapped_column(Numeric(18, 6))
+    adj_close: Mapped[float] = mapped_column(Numeric(18, 6))
+    high: Mapped[float | None] = mapped_column(Numeric(18, 6))
+    dividend: Mapped[float] = mapped_column(Numeric(18, 6), default=0)
+
+
+class SplitEvent(Base):
+    """A stock split (``ratio`` new shares per old share, e.g. 4.0 for 4-for-1)."""
+
+    __tablename__ = "split_event"
+    __table_args__ = (UniqueConstraint("ticker", "date", name="uq_split_event_ticker_date"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ticker: Mapped[str] = mapped_column(String(20), ForeignKey("company.ticker"), index=True)
+    date: Mapped[date] = mapped_column(Date)
+    ratio: Mapped[float] = mapped_column(Numeric(18, 8))
+
+
+class MlFundamental(Base):
+    """A first-reported annual fact with its original filing date (point-in-time ML input).
+
+    Unlike :class:`Statement` (latest restated values, latest filing date), each row is
+    the value as the market first saw it, so a training row dated ``t`` only sees facts
+    with ``filed_on`` ≤ t. Amounts are as reported (shares on the share basis of the
+    filing date; currency units for money).
+    """
+
+    __tablename__ = "ml_fundamental"
+    __table_args__ = (
+        UniqueConstraint("ticker", "concept", "period_end", name="uq_ml_fundamental_fact"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ticker: Mapped[str] = mapped_column(String(20), ForeignKey("company.ticker"), index=True)
+    concept: Mapped[str] = mapped_column(String(40))
+    period_end: Mapped[date] = mapped_column(Date)
+    value: Mapped[float] = mapped_column(Numeric(24, 6))
+    filed_on: Mapped[date] = mapped_column(Date)
 
 
 class AppSetting(Base):

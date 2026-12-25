@@ -430,3 +430,82 @@ async def test_concurrent_first_lookups_download_the_ticker_file_once() -> None:
     await asyncio.gather(*(provider._cik_for("NVDA") for _ in range(8)))
 
     assert paths.count("/files/company_tickers.json") == 1
+
+
+async def _first_reported(us_gaap: dict, dei: dict | None = None) -> list[dict[str, Any]]:
+    facts: dict[str, Any] = {"cik": 1, "facts": {"us-gaap": us_gaap}}
+    if dei is not None:
+        facts["facts"]["dei"] = dei
+    provider = EdgarProvider(client=_transport(_facts_handler(facts)))
+    return await provider.get_first_reported_facts("NVDA")
+
+
+def _fact(rows: list[dict[str, Any]], concept: str, end: str) -> dict[str, Any]:
+    return next(r for r in rows if r["concept"] == concept and r["period_end"].isoformat() == end)
+
+
+async def test_first_reported_facts_keep_the_original_value_and_filing_date() -> None:
+    """A restatement filed later must not leak into what the market knew at the time."""
+    rows = await _first_reported(
+        {
+            "Revenues": _concept(
+                "USD",
+                _fy_obs("2022-12-31", 100.0, start="2022-01-01", filed="2023-02-20"),
+                _fy_obs("2022-12-31", 110.0, start="2022-01-01", filed="2024-02-20"),
+            )
+        }
+    )
+
+    revenue = _fact(rows, "revenue", "2022-12-31")
+    assert revenue["value"] == 100.0
+    assert revenue["filed_on"].isoformat() == "2023-02-20"
+
+
+async def test_first_reported_facts_cover_the_whole_filing_history() -> None:
+    """ML training needs every fiscal year, not just the five the statement store keeps."""
+    observations = [
+        _fy_obs(f"{year}-12-31", float(year), start=f"{year}-01-01", filed=f"{year + 1}-02-20")
+        for year in range(2009, 2026)
+    ]
+    rows = await _first_reported({"NetIncomeLoss": _concept("USD", *observations)})
+
+    assert len([r for r in rows if r["concept"] == "net_income"]) == 17
+
+
+async def test_first_reported_facts_prefer_the_canonical_concept_over_an_alias() -> None:
+    rows = await _first_reported(
+        {
+            "SalesRevenueNet": _concept(
+                "USD", _fy_obs("2020-12-31", 90.0, start="2020-01-01", filed="2021-02-01")
+            ),
+            "Revenues": _concept(
+                "USD", _fy_obs("2020-12-31", 95.0, start="2020-01-01", filed="2021-02-10")
+            ),
+        }
+    )
+
+    assert _fact(rows, "revenue", "2020-12-31")["value"] == 95.0
+
+
+async def test_first_reported_facts_skip_quarters_and_non_numeric_values() -> None:
+    quarter = {**_fy_obs("2021-03-31", 5.0, start="2021-01-01"), "fp": "Q1", "form": "10-Q"}
+    bad = {**_fy_obs("2021-12-31", 0.0, start="2021-01-01"), "val": "n/a"}
+    rows = await _first_reported({"NetIncomeLoss": _concept("USD", quarter, bad)})
+
+    assert rows == []
+
+
+async def test_first_reported_cover_shares_keep_their_own_date() -> None:
+    """Cover-page share counts are dated when counted, so split factors apply from that day."""
+    rows = await _first_reported(
+        {"Assets": _concept("USD", _fy_obs("2024-12-31", 1_000.0, filed="2025-02-20"))},
+        dei={
+            "EntityCommonStockSharesOutstanding": _concept(
+                "shares", _fy_obs("2025-02-10", 50.0, filed="2025-02-20")
+            )
+        },
+    )
+
+    shares = _fact(rows, "cover_shares", "2025-02-10")
+    assert shares["value"] == 50.0
+    assert shares["filed_on"].isoformat() == "2025-02-20"

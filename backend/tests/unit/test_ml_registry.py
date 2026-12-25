@@ -1,10 +1,10 @@
 """Model validation & registration tests (P3.3, design §6.1, §2.3).
 
-- Registration gate: a challenger model is registered only when its
-  out-of-sample AUC improves on the incumbent by ≥ 0.02 (design §8.5:
-  "register artifact if AUC improves ≥ 2pts over incumbent").
-- The absolute gate (design §2.3): AUC ≥ 0.65 out-of-sample, else the
-  failure is documented and features iterated — never silently shipped.
+- Quality gate (decision 18, realistic for honest stock-return models): mean
+  within-month AUC ≥ 0.53, better than a coin flip in ≥ 70% of test years, and
+  the top-decile picks beat the bottom decile on average.
+- Improvement gate (design §8.5): a challenger must beat the incumbent's mean
+  AUC by ≥ 0.02.
 - Artifacts are versioned with metadata (feature_set_version, fold
   metrics, trained-at) so every prediction is reproducible.
 - Calibration curve is computed for the validation report.
@@ -20,8 +20,11 @@ from app.ml.features import FEATURE_COLUMNS, FeatureMatrix
 from app.ml.registry import (
     AUC_GATE,
     IMPROVEMENT_MARGIN,
+    MIN_MEAN_SPREAD,
+    MIN_WIN_SHARE,
     RegistrationError,
     calibration_curve,
+    gate_summary,
     register_model,
     should_register,
 )
@@ -32,7 +35,7 @@ from app.ml.train import FoldMetrics
 # ---------------------------------------------------------------------------
 
 
-def _folds(aucs: list[float]) -> list[FoldMetrics]:
+def _folds(aucs: list[float], spread: float = 0.05) -> list[FoldMetrics]:
     """Fold metrics with the given AUCs (test years 2021..)."""
     return [
         FoldMetrics(
@@ -44,6 +47,8 @@ def _folds(aucs: list[float]) -> list[FoldMetrics]:
             recall=0.6,
             n_train=100 * (i + 1),
             n_test=100,
+            top_bottom_spread=spread,
+            months=12,
         )
         for i, auc in enumerate(aucs)
     ]
@@ -52,7 +57,7 @@ def _folds(aucs: list[float]) -> list[FoldMetrics]:
 def _matrix(n: int = 50) -> FeatureMatrix:
     """A small feature matrix for calibration tests."""
     return FeatureMatrix(
-        feature_set_version="features-v1",
+        feature_set_version="features-v2",
         columns=list(FEATURE_COLUMNS),
         tickers=[f"T{i:02d}" for i in range(n)],
         as_of_dates=[date(2024, 6, 30)] * n,
@@ -67,27 +72,46 @@ def _matrix(n: int = 50) -> FeatureMatrix:
 
 def test_registration_requires_auc_improvement_of_2pts() -> None:
     """A challenger must beat the incumbent AUC by ≥ 0.02 to register."""
-    incumbent_auc = 0.68
+    incumbent_auc = 0.54
     # +0.01 — below the margin → rejected.
-    assert should_register(_folds([0.66, 0.70]), incumbent_auc=incumbent_auc) is False
+    assert should_register(_folds([0.54, 0.56]), incumbent_auc=incumbent_auc) is False
     # +0.02 — exactly at the margin → accepted (≥).
-    assert should_register(_folds([0.68, 0.72]), incumbent_auc=incumbent_auc) is True
+    assert should_register(_folds([0.55, 0.57]), incumbent_auc=incumbent_auc) is True
     # +0.05 — clearly better → accepted.
-    assert should_register(_folds([0.70, 0.75]), incumbent_auc=incumbent_auc) is True
+    assert should_register(_folds([0.58, 0.60]), incumbent_auc=incumbent_auc) is True
 
 
-def test_registration_requires_absolute_auc_gate() -> None:
-    """No model registers below the absolute AUC ≥ 0.65 gate (§2.3)."""
-    assert AUC_GATE == 0.65
-    # Mean AUC 0.60 — above the incumbent baseline (0.50) but below the
-    # absolute gate → rejected regardless of improvement.
-    assert should_register(_folds([0.58, 0.62]), incumbent_auc=0.50) is False
+def test_registration_requires_the_mean_auc_gate() -> None:
+    """Mean AUC below 0.53 fails even when it improves on the incumbent."""
+    assert should_register(_folds([0.51, 0.53]), incumbent_auc=0.40) is False
 
 
 def test_first_model_needs_no_incumbent() -> None:
-    """The first registration has no incumbent — only the absolute gate."""
-    assert should_register(_folds([0.66, 0.68]), incumbent_auc=None) is True
-    assert should_register(_folds([0.60, 0.62]), incumbent_auc=None) is False
+    """The first registration has no incumbent — only the quality gate."""
+    assert should_register(_folds([0.54, 0.56]), incumbent_auc=None) is True
+    assert should_register(_folds([0.51, 0.52]), incumbent_auc=None) is False
+
+
+def test_gate_requires_most_years_to_beat_a_coin_flip() -> None:
+    """A high mean carried by one lucky year is not consistent skill."""
+    lucky = _folds([0.70, 0.49, 0.49, 0.49, 0.56])  # mean 0.546, 2/5 years > 0.5
+    steady = _folds([0.54, 0.55, 0.53, 0.49, 0.56])  # mean 0.534, 4/5 years > 0.5
+
+    assert should_register(lucky, incumbent_auc=None) is False
+    assert should_register(steady, incumbent_auc=None) is True
+
+
+def test_gate_requires_top_picks_to_beat_bottom_picks() -> None:
+    assert should_register(_folds([0.56, 0.57], spread=-0.01), incumbent_auc=None) is False
+
+
+def test_gate_summary_reports_each_criterion() -> None:
+    summary = gate_summary(_folds([0.54, 0.49, 0.56, 0.55], spread=0.04))
+
+    assert summary["mean_auc"] == pytest.approx(0.535)
+    assert summary["win_share"] == pytest.approx(0.75)
+    assert summary["mean_spread"] == pytest.approx(0.04)
+    assert summary["passed"] is True
 
 
 def test_degenerate_folds_block_registration() -> None:
@@ -103,7 +127,7 @@ def test_degenerate_folds_block_registration() -> None:
         n_test=50,
         degenerate=True,
     )
-    assert should_register([*_folds([0.70]), degenerate], incumbent_auc=0.60) is False
+    assert should_register([*_folds([0.70]), degenerate], incumbent_auc=None) is False
 
 
 # ---------------------------------------------------------------------------
@@ -117,13 +141,13 @@ def test_model_artifact_versioned_with_metadata() -> None:
     artifact = register_model(
         model_name="random_forest",
         folds=folds,
-        feature_set_version="features-v1",
+        feature_set_version="features-v2",
         incumbent_auc=0.68,
         trained_at=date(2026, 12, 22),
     )
     assert artifact.model_name == "random_forest"
     assert artifact.model_version.startswith("random_forest-")
-    assert artifact.feature_set_version == "features-v1"
+    assert artifact.feature_set_version == "features-v2"
     assert artifact.mean_auc == pytest.approx(0.72)
     assert artifact.fold_metrics == folds
     assert artifact.trained_at == date(2026, 12, 22)
@@ -135,8 +159,8 @@ def test_registration_rejects_below_gate_with_error() -> None:
     with pytest.raises(RegistrationError):
         register_model(
             model_name="random_forest",
-            folds=_folds([0.55, 0.58]),
-            feature_set_version="features-v1",
+            folds=_folds([0.50, 0.52]),
+            feature_set_version="features-v2",
             incumbent_auc=None,
             trained_at=date(2026, 12, 22),
         )
@@ -147,16 +171,17 @@ def test_artifact_metadata_serializable() -> None:
     artifact = register_model(
         model_name="lightgbm",
         folds=_folds([0.70, 0.74]),
-        feature_set_version="features-v1",
+        feature_set_version="features-v2",
         incumbent_auc=0.68,
         trained_at=date(2026, 12, 22),
     )
     metadata = artifact.metadata()
     assert metadata["model_name"] == "lightgbm"
-    assert metadata["feature_set_version"] == "features-v1"
+    assert metadata["feature_set_version"] == "features-v2"
     assert metadata["mean_auc"] == pytest.approx(0.72)
     assert metadata["fold_count"] == 2
     assert metadata["auc_gate"] == AUC_GATE
+    assert metadata["min_win_share"] == MIN_WIN_SHARE
     assert metadata["improvement_margin"] == IMPROVEMENT_MARGIN
 
 
@@ -221,9 +246,11 @@ def test_decile_spread_needs_data() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_gate_constants_match_design() -> None:
-    """The gates match design §2.3 (AUC ≥ 0.65) and §8.5 (≥ +0.02)."""
-    assert AUC_GATE == 0.65
+def test_gate_constants_match_decision_18() -> None:
+    """Realistic gate (decision 18) and the §8.5 improvement margin."""
+    assert AUC_GATE == 0.53
+    assert MIN_WIN_SHARE == 0.7
+    assert MIN_MEAN_SPREAD == 0.0
     assert IMPROVEMENT_MARGIN == 0.02
 
 
@@ -232,7 +259,7 @@ def test_artifact_is_frozen() -> None:
     artifact = register_model(
         model_name="random_forest",
         folds=_folds([0.70, 0.74]),
-        feature_set_version="features-v1",
+        feature_set_version="features-v2",
         incumbent_auc=None,
         trained_at=date(2026, 12, 22),
     )

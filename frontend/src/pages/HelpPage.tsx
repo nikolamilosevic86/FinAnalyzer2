@@ -172,6 +172,8 @@ export function HelpPage() {
           <p>{HELP.mlPanel}</p>
           <p>{HELP.mlAuc}</p>
           <p>{HELP.mlQualityGate}</p>
+          <p>{HELP.mlWinShare}</p>
+          <p>{HELP.mlSpread}</p>
           <p>{HELP.mlYearChart}</p>
           <p>{HELP.mlFeatureImportance}</p>
           <p>{HELP.mlUseModel}</p>

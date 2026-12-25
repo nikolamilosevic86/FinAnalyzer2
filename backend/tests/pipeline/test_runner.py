@@ -180,6 +180,7 @@ async def test_empty_universe_is_seeded_then_all_stages_run(db_session: AsyncSes
         "analysts",
         "news",
         "sentiment",
+        "history",
         "ml",
         "scoring",
     ]
@@ -699,6 +700,7 @@ async def test_ml_scope_runs_only_the_data_the_model_needs(db_session: AsyncSess
         "prices",
         "statements",
         "derived",
+        "history",
         "ml",
         "scoring",
     ]
@@ -787,3 +789,139 @@ async def test_a_failing_interim_scoring_run_does_not_stop_the_derived_lane(
     assert _stage(status, "derived").status == "done"
     assert _stage(status, "derived").done == 5
     assert _stage(status, "scoring").status == "done"
+
+
+class FakeHistory:
+    """Monthly-history + first-reported-facts provider; records every call."""
+
+    def __init__(self) -> None:
+        self.chart_calls: list[str] = []
+        self.fact_calls: list[str] = []
+
+    async def get_monthly_history(self, ticker: str) -> dict[str, Any]:
+        from datetime import date
+
+        self.chart_calls.append(ticker)
+        if ticker == "BAD":
+            raise NoDataError("no chart")
+        return {
+            "bars": [
+                {
+                    "month": date(2020, 1, 1),
+                    "close": 10.0,
+                    "adj_close": 10.0,
+                    "high": 11.0,
+                    "dividend": 0.0,
+                }
+            ],
+            "splits": [],
+        }
+
+    async def get_first_reported_facts(self, ticker: str) -> list[dict[str, Any]]:
+        from datetime import date
+
+        self.fact_calls.append(ticker)
+        return [
+            {
+                "concept": "revenue",
+                "period_end": date(2019, 12, 31),
+                "value": 1.0,
+                "filed_on": date(2020, 2, 1),
+            }
+        ]
+
+
+async def test_ml_scope_downloads_the_clean_training_history(db_session: AsyncSession) -> None:
+    from app.db.models import MlFundamental, MlPriceMonthly
+    from sqlalchemy import func, select
+
+    recorder, prices, news, history = Recorder(), FakePrices(), FakeNews(), FakeHistory()
+
+    async def ml(session: AsyncSession) -> dict[str, Any]:
+        return {"status": "ok"}
+
+    deps = _deps(
+        recorder,
+        prices,
+        news,
+        ml_job=ml,
+        history_chart=history,
+        history_edgar=history,
+        eu_tickers={"EEE"},
+    )
+    status = await _run_to_end(
+        PipelineController(make_runner(_factory(db_session), deps, scope="ml"))
+    )
+
+    assert status.state is PipelineState.COMPLETED
+    assert "history" in [stage.name for stage in status.stages]
+    assert _stage(status, "history").status == "done"
+    assert sorted(history.chart_calls) == ["AAA", "BAD", "BBB", "DDD", "EEE"]
+    assert "EEE" not in history.fact_calls  # no SEC filings for European names
+    bars = await db_session.scalar(select(func.count()).select_from(MlPriceMonthly))
+    facts = await db_session.scalar(select(func.count(func.distinct(MlFundamental.ticker))))
+    assert bars == 4
+    assert facts == 4
+
+
+async def test_full_refresh_downloads_only_missing_or_stale_history(
+    db_session: AsyncSession,
+) -> None:
+    from datetime import UTC, date, datetime, timedelta
+
+    from app.db.models import MlPriceMonthly
+
+    last_month = (datetime.now(UTC).date().replace(day=1) - timedelta(days=1)).replace(day=1)
+    for ticker in ("FRESH", "OLD", "NEW"):
+        db_session.add(Company(ticker=ticker, name=ticker, currency="USD", is_sp500=True))
+    await db_session.flush()
+    for ticker, month in (("FRESH", last_month), ("OLD", date(2020, 1, 1))):
+        db_session.add(
+            MlPriceMonthly(ticker=ticker, month=month, close=1, adj_close=1, high=1, dividend=0)
+        )
+    await db_session.commit()
+    recorder, prices, news, history = Recorder(), FakePrices(), FakeNews(), FakeHistory()
+    deps = _deps(recorder, prices, news, history_chart=history, history_edgar=history)
+
+    await _run_to_end(PipelineController(make_runner(_factory(db_session), deps)))
+
+    assert sorted(history.chart_calls) == ["NEW", "OLD"]
+
+
+async def test_history_stage_is_skipped_without_providers(db_session: AsyncSession) -> None:
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+
+    status = await _run_to_end(
+        PipelineController(make_runner(_factory(db_session), _deps(recorder, prices, news)))
+    )
+
+    assert _stage(status, "history").status == "skipped"
+
+
+async def test_ml_run_reseeds_when_sp500_entry_dates_are_missing(db_session: AsyncSession) -> None:
+    """After the upgrade no member has an entry date, so the training set would be empty."""
+    db_session.add(Company(ticker="AAA", name="AAA", currency="USD", is_sp500=True))
+    await db_session.commit()
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+
+    async def ml(session: AsyncSession) -> dict[str, Any]:
+        return {"status": "ok"}
+
+    deps = _deps(recorder, prices, news, ml_job=ml)
+    await _run_to_end(PipelineController(make_runner(_factory(db_session), deps, scope="ml")))
+
+    assert recorder.seed_calls == 1
+
+
+async def test_full_refresh_does_not_reseed_for_missing_entry_dates(
+    db_session: AsyncSession,
+) -> None:
+    db_session.add(Company(ticker="AAA", name="AAA", currency="USD", is_sp500=True))
+    await db_session.commit()
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+
+    await _run_to_end(
+        PipelineController(make_runner(_factory(db_session), _deps(recorder, prices, news)))
+    )
+
+    assert recorder.seed_calls == 0

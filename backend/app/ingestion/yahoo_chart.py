@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from datetime import UTC, datetime, timedelta, timezone, tzinfo
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from decimal import Decimal
 from typing import Any, TypeGuard
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -54,6 +54,11 @@ _PRICE_FIELDS = ("open", "high", "low", "close")
 # Dividend events: ``events=div`` adds ``result[0].events.dividends``.
 _DIVIDEND_RANGE = "1y"
 _DIVIDEND_EVENTS = "div"
+# Long monthly history for ML training (decades of bars in one small response).
+# Explicit bounds: ``range=max`` silently downgrades long histories to 3-month bars.
+_HISTORY_START = datetime(1990, 1, 1, tzinfo=UTC)
+_HISTORY_INTERVAL = "1mo"
+_HISTORY_EVENTS = "div,split"
 
 
 def _is_number(value: Any) -> TypeGuard[int | float]:
@@ -86,6 +91,11 @@ def _exchange_tz(meta: dict[str, Any]) -> tzinfo:
     return UTC
 
 
+def _month_start(day: date) -> date:
+    """The first day of ``day``'s month."""
+    return day.replace(day=1)
+
+
 class YahooChartProvider(DataProvider):
     """Yahoo v8 chart endpoint source for daily prices and FX closes."""
 
@@ -104,7 +114,12 @@ class YahooChartProvider(DataProvider):
         self._limiter = RateLimiter(rate_per_second=_CALLS_PER_SECOND)
 
     async def _fetch_chart(
-        self, symbol: str, range_: str, events: str | None = None
+        self,
+        symbol: str,
+        range_: str | None,
+        events: str | None = None,
+        interval: str = _INTERVAL,
+        period: tuple[int, int] | None = None,
     ) -> dict[str, Any]:
         """GET and validate the chart ``result[0]`` object for ``symbol``.
 
@@ -112,6 +127,8 @@ class YahooChartProvider(DataProvider):
             symbol: Yahoo symbol (``NVDA``, ``SAP.DE``, ``EURUSD=X``).
             range_: Yahoo range parameter (``1y``, ``5d``).
             events: Optional Yahoo ``events`` parameter (``div`` for dividends).
+            interval: Bar interval (``1d`` daily, ``1mo`` monthly).
+            period: Explicit ``(period1, period2)`` Unix bounds instead of ``range_``.
 
         Returns:
             The first chart result (``meta``, ``timestamp``, ``indicators``).
@@ -124,7 +141,11 @@ class YahooChartProvider(DataProvider):
         """
         if not _SYMBOL_PATTERN.fullmatch(symbol):
             raise ProviderError(f"{self.name}: invalid symbol {symbol!r}")
-        params = {"range": range_, "interval": _INTERVAL}
+        params: dict[str, str] = {"interval": interval}
+        if period is not None:
+            params["period1"], params["period2"] = str(period[0]), str(period[1])
+        elif range_ is not None:
+            params["range"] = range_
         if events is not None:
             params["events"] = events
         await self._limiter.acquire()
@@ -287,12 +308,80 @@ class YahooChartProvider(DataProvider):
         events = result.get("events") or {}
         if not isinstance(events, dict):
             raise ProviderError(f"{self.name}: malformed dividend events for {symbol}")
+        meta = result.get("meta")
+        exchange_tz = _exchange_tz(meta if isinstance(meta, dict) else {})
+        rows = self._dividend_events(events, symbol)
+        return [
+            {
+                "date": datetime.fromtimestamp(stamp, tz=exchange_tz).date().isoformat(),
+                "amount": amount,
+            }
+            for stamp, amount in rows
+        ]
+
+    async def get_monthly_history(self, ticker: str) -> dict[str, Any]:
+        """Return the monthly price history since 1990 with dividends and splits (ML input).
+
+        Args:
+            ticker: Yahoo symbol, including any exchange suffix (``SAP.DE``).
+
+        Returns:
+            ``{"bars": [...], "splits": [...]}``. Bars are one per calendar month
+            (the latest bar of a month wins — Yahoo appends the current month's
+            running bar): ``month`` (first day, date), ``close`` (split-adjusted),
+            ``adj_close`` (split- and dividend-adjusted), ``high`` (or None) and
+            ``dividend`` (cash per share paid that month, 0.0 if none). Splits are
+            ``{"date": date, "ratio": new shares per old share}``, oldest first.
+
+        Raises:
+            RateLimitError: Yahoo returned HTTP 429.
+            NoDataError: Unknown symbol or no usable bars.
+            ProviderError: Transport failure or malformed payload/events.
+        """
+        symbol = ticker.upper()
+        now = datetime.now(UTC) + timedelta(days=1)
+        result = await self._fetch_chart(
+            symbol,
+            None,
+            events=_HISTORY_EVENTS,
+            interval=_HISTORY_INTERVAL,
+            period=(int(_HISTORY_START.timestamp()), int(now.timestamp())),
+        )
+        meta = result.get("meta")
+        granularity = meta.get("dataGranularity") if isinstance(meta, dict) else None
+        if granularity not in (None, _HISTORY_INTERVAL):
+            raise ProviderError(
+                f"{self.name}: got {granularity!r} bars instead of monthly for {symbol}"
+            )
+        exchange_tz = _exchange_tz(meta if isinstance(meta, dict) else {})
+        events = result.get("events") or {}
+        if not isinstance(events, dict):
+            raise ProviderError(f"{self.name}: malformed events for {symbol}")
+        dividends: dict[date, float] = {}
+        for stamp, amount in self._dividend_events(events, symbol):
+            month = _month_start(datetime.fromtimestamp(stamp, tz=exchange_tz).date())
+            dividends[month] = dividends.get(month, 0.0) + float(amount)
+        bars: dict[date, dict[str, Any]] = {}
+        for row in self._parse_bars(result, symbol):
+            month = _month_start(date.fromisoformat(row["date"]))
+            bars[month] = {
+                "month": month,
+                "close": float(row["close"]),
+                "adj_close": float(row["adj_close"]),
+                "high": None if row["high"] is None else float(row["high"]),
+                "dividend": dividends.get(month, 0.0),
+            }
+        return {
+            "bars": [bars[month] for month in sorted(bars)],
+            "splits": self._split_events(events, symbol, exchange_tz),
+        }
+
+    def _dividend_events(self, events: dict[str, Any], symbol: str) -> list[tuple[float, Decimal]]:
+        """Validated ``(timestamp, amount)`` dividend events, oldest first."""
         raw = events.get("dividends") or {}
         if not isinstance(raw, dict):
             raise ProviderError(f"{self.name}: malformed dividend events for {symbol}")
-        meta = result.get("meta")
-        exchange_tz = _exchange_tz(meta if isinstance(meta, dict) else {})
-        rows: list[tuple[int | float, Decimal]] = []
+        rows: list[tuple[float, Decimal]] = []
         for event in raw.values():
             if not isinstance(event, dict):
                 raise ProviderError(f"{self.name}: malformed dividend event for {symbol}")
@@ -301,15 +390,41 @@ class YahooChartProvider(DataProvider):
                 raise ProviderError(f"{self.name}: non-numeric dividend amount for {symbol}")
             if not (_is_number(stamp) and math.isfinite(stamp)):
                 raise ProviderError(f"{self.name}: non-numeric dividend date for {symbol}")
-            rows.append((stamp, Decimal(str(amount))))
-        rows.sort(key=lambda row: row[0])
-        return [
-            {
-                "date": datetime.fromtimestamp(stamp, tz=exchange_tz).date().isoformat(),
-                "amount": amount,
-            }
-            for stamp, amount in rows
-        ]
+            rows.append((float(stamp), Decimal(str(amount))))
+        return sorted(rows, key=lambda row: row[0])
+
+    def _split_events(
+        self, events: dict[str, Any], symbol: str, exchange_tz: tzinfo
+    ) -> list[dict[str, Any]]:
+        """Validated split events ``{"date", "ratio"}``, oldest first."""
+        raw = events.get("splits") or {}
+        if not isinstance(raw, dict):
+            raise ProviderError(f"{self.name}: malformed split events for {symbol}")
+        splits: list[dict[str, Any]] = []
+        for event in raw.values():
+            if not isinstance(event, dict):
+                raise ProviderError(f"{self.name}: malformed split event for {symbol}")
+            stamp, numerator, denominator = (
+                event.get("date"),
+                event.get("numerator"),
+                event.get("denominator"),
+            )
+            if not (
+                _is_number(stamp)
+                and _is_number(numerator)
+                and _is_number(denominator)
+                and all(math.isfinite(v) for v in (stamp, numerator, denominator))
+            ):
+                raise ProviderError(f"{self.name}: non-numeric split event for {symbol}")
+            if numerator <= 0 or denominator <= 0:
+                raise ProviderError(f"{self.name}: invalid split ratio for {symbol}")
+            splits.append(
+                {
+                    "date": datetime.fromtimestamp(stamp, tz=exchange_tz).date(),
+                    "ratio": float(numerator) / float(denominator),
+                }
+            )
+        return sorted(splits, key=lambda split: split["date"])
 
     async def get_fx_rates(self, pairs: list[str]) -> dict[str, Decimal]:
         """Return the latest daily close for each currency pair.

@@ -1,91 +1,201 @@
-"""ML feature builder (P3.1, design §6.1).
+"""ML feature builder, features-v2 (design §6.1): clean point-in-time monthly panels.
 
-Builds the versioned feature matrix for the ML long-horizon classifier:
-the original 8 paper features (Milosevic 2016, arXiv:1603.00751) plus the
-documented extension set (valuation z-scores, Graham MoS, profitability,
-growth, momentum, risk).
+One row per ticker per month-end. The original 8 features of Milosevic (2016,
+arXiv:1603.00751) come first, followed by a documented extension set (value,
+quality, growth, investment, momentum and risk factors from the asset-pricing
+literature).
 
-**Point-in-time discipline** (the classic silent bug): a feature row
-dated ``t`` is computed only from data *known at* ``t`` —
+**Point-in-time discipline.** A row dated ``t`` uses only what the market knew at
+``t``:
 
-- statement-derived features use the most recent statement whose
-  ``filed_at`` ≤ t (falling back to ``period_end`` + 90 days when the
-  filing timestamp is absent — a conservative default);
-- price-derived features use the price history up to and including t;
-- snapshot-derived features come from the snapshot row dated ≤ t.
+- *Facts* are first-reported annual values (:class:`Fact`). A fact is visible once
+  its first 10-K was filed (``filed_on`` ≤ t). Later restatements never reach older
+  rows. A fiscal year that ended more than :data:`MAX_FACT_AGE_DAYS` before ``t`` is
+  stale and ignored.
+- *Prices* are monthly bars up to and including ``t``. Stored closes are
+  split-adjusted to today's share basis, so the price, EPS and book value per share
+  are moved back to the share basis of ``t`` with the split events after ``t``.
+  Without this step a future split would leak into old rows: a stock that later
+  splits looks "cheap per share" years earlier.
+- *Share counts* are as reported (cover-page count, else weighted-average diluted
+  shares) and moved forward to ``t``'s basis with the splits between their filing
+  date and ``t``.
+- *Index membership* is point-in-time. :attr:`PanelRow.in_training_population` is
+  true only when the company was already an S&P 500 member at ``t``, so the training
+  set does not know which companies will join the index later (survivorship bias).
 
-Missing inputs become ``None`` (NaN downstream) — never 0, which would
-silently look like "no earnings" to the model (design §4.3).
+Missing inputs stay ``None`` (NaN for the model), never 0. A 0 would look like
+"no earnings" (design §4.3). The tree model learns how to route missing values.
 
-The matrix is versioned via :data:`FEATURE_SET_VERSION`; every
-``model_output`` row stores it so predictions are reproducible.
+The matrix is versioned via :data:`FEATURE_SET_VERSION`. Every ``model_output`` row
+stores it, so predictions are reproducible.
 """
 
 from __future__ import annotations
 
+import calendar
 import math
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta
-from decimal import Decimal
-from typing import Any
+from dataclasses import dataclass, field
+from datetime import date
 
-from app.indicators import annualized_volatility, momentum, week_52_range
-from app.scoring.pillars.graham import graham_intrinsic_value, margin_of_safety
+# Bump when the feature definition changes (stored with every model artifact/output).
+FEATURE_SET_VERSION = "features-v2"
 
-# Bump when the feature definition changes; stored with every model
-# artifact and model_output row for reproducibility.
-FEATURE_SET_VERSION = "features-v1"
-
-# The original 8 paper features (§6.1). Market cap and price are
-# log-transformed (modernization): raw levels are non-stationary and
-# sector-biased; the paper's method remains identifiable.
+# The original 8 paper features. Market cap and price are log-transformed:
+# raw levels are heavy-tailed, and the trees only need their order.
 PAPER_FEATURES: tuple[str, ...] = (
     "market_cap_log",
-    "book_value",
+    "book_value_per_share",
     "dividend_yield",
-    "eps_ttm",
+    "eps",
     "pe_ratio",
     "pb_ratio",
     "ps_ratio",
     "price_log",
 )
 
-# The documented extension set (§6.1 modernization).
+# Extension set (design §6.1 modernisation); see docs/ml-pipeline.md for definitions.
 EXTENSION_FEATURES: tuple[str, ...] = (
-    "pe_z",
-    "pb_z",
-    "ps_z",
-    "ev_ebitda_z",
-    "peg_z",
-    "graham_mos",
+    "earnings_yield",
+    "book_to_market",
+    "sales_yield",
+    "cf_yield",
+    "fcf_yield",
     "roe",
     "roa",
     "gross_margin",
-    "fcf_margin",
-    "revenue_growth",
-    "eps_growth",
-    "momentum_6m",
-    "momentum_12m",
-    "dist_from_52w_high",
-    "vol_1y",
+    "op_margin",
+    "gp_assets",
+    "accruals",
+    "leverage",
+    "current_ratio",
     "altman_z",
+    "rev_growth",
+    "ni_growth",
+    "asset_growth",
+    "share_issuance",
+    "roa_change",
+    "rnd_sales",
+    "mom_12_1",
+    "mom_6",
+    "mom_1",
+    "ret_36_12",
+    "vol_12",
+    "dist_52w_high",
 )
 
-# Full column order: paper features first (identifiable subset), then
-# extensions. Stable — never reorder without bumping the version.
+# Stable column order: paper features first. Never reorder without a version bump.
 FEATURE_COLUMNS: tuple[str, ...] = PAPER_FEATURES + EXTENSION_FEATURES
 
-# Conservative filing delay when ``filed_at`` is absent (EDGAR provides
-# it; yfinance statements do not). 90 days covers most annual-report
-# lags without assuming same-day knowledge.
-_DEFAULT_FILING_LAG_DAYS = 90
-
-# Minimum observations for a cross-sectional z-score.
-_MIN_CROSS_SECTION = 2
+# A fiscal year older than this (days from its end to the row date) is stale:
+# ~1 year plus the longest normal 10-K filing lag.
+MAX_FACT_AGE_DAYS = 550
+# A cover-page share count older than this (days) is not used.
+MAX_SHARE_COUNT_AGE_DAYS = 500
+# Prior fiscal year for growth rates: its end lies this many days before the current one.
+_PRIOR_YEAR_MIN_DAYS = 330
+_PRIOR_YEAR_MAX_DAYS = 400
+# Months of history a row needs (momentum, 1-year volatility, 52-week high).
+_LOOKBACK_MONTHS = 12
+_LONG_LOOKBACK_MONTHS = 36
+# Label horizon: one year of monthly bars.
+FORWARD_MONTHS = 12
+_MONTHS_PER_YEAR = 12
+_COVER_SHARES = "cover_shares"
+# Altman (1968) Z-score weights.
+_ALTMAN_WEIGHTS = (1.2, 1.4, 3.3, 0.6, 1.0)
 
 
 class FeatureBuildError(ValueError):
     """The feature matrix could not be built from the given rows."""
+
+
+@dataclass(frozen=True)
+class MonthlyBar:
+    """One calendar month of prices (today's split basis, listing currency).
+
+    Attributes:
+        month: First day of the month.
+        close: Last close of the month, split-adjusted to today's basis.
+        adj_close: Split- and dividend-adjusted close (total-return series).
+        high: Highest price of the month (today's basis), or None.
+        dividend: Cash per share paid in the month (today's basis); None = unknown.
+    """
+
+    month: date
+    close: float
+    adj_close: float
+    high: float | None
+    dividend: float | None
+
+
+@dataclass(frozen=True)
+class SplitEvent:
+    """A split on ``date``: ``ratio`` new shares per old share (4.0 = 4-for-1)."""
+
+    date: date
+    ratio: float
+
+
+@dataclass(frozen=True)
+class Fact:
+    """A first-reported annual fact.
+
+    Attributes:
+        concept: Short field name (``revenue``, ``net_income``, ``cover_shares`` …).
+        period_end: Fiscal period end (count date for ``cover_shares``).
+        value: As reported (currency units; shares on the filing date's basis).
+        filed_on: Date of the first filing that carried the value.
+    """
+
+    concept: str
+    period_end: date
+    value: float
+    filed_on: date
+
+
+@dataclass(frozen=True)
+class TickerData:
+    """Everything the panel builder needs for one ticker.
+
+    Attributes:
+        ticker: The company ticker.
+        bars: Monthly bars (any order; one per month).
+        splits: Split events (any order).
+        facts: First-reported annual facts.
+        sp500_added: S&P 500 entry date (None = not a member).
+        clean_history: True when ``facts`` are first-reported with original filing
+            dates. Rows built from restated fallback data are scored but never
+            trained on.
+    """
+
+    ticker: str
+    bars: list[MonthlyBar]
+    splits: list[SplitEvent]
+    facts: list[Fact]
+    sp500_added: date | None
+    clean_history: bool = True
+
+
+@dataclass(frozen=True)
+class PanelRow:
+    """One point-in-time feature row.
+
+    Attributes:
+        ticker: The company ticker.
+        as_of: Month-end the row is dated (today for the running month).
+        features: Feature name → value (``None`` = missing).
+        forward_return: Total return over the next 12 months (decimal fraction),
+            or None when that window is incomplete.
+        in_training_population: Whether the row may be used for training
+            (point-in-time S&P 500 member with clean, first-reported history).
+    """
+
+    ticker: str
+    as_of: date
+    features: dict[str, float | None]
+    forward_return: float | None
+    in_training_population: bool
 
 
 @dataclass(frozen=True)
@@ -104,326 +214,305 @@ class FeatureMatrix:
     columns: list[str]
     tickers: list[str]
     as_of_dates: list[date]
-    values: list[list[float | None]]
+    values: list[list[float | None]] = field(default_factory=list)
 
 
-def _as_float(value: Any) -> float | None:
-    """Convert a numeric payload value to float; anything else → None."""
-    if isinstance(value, bool) or value is None:
+def _month_index(day: date) -> int:
+    return day.year * _MONTHS_PER_YEAR + day.month - 1
+
+
+def _month_end(month: date) -> date:
+    return month.replace(day=calendar.monthrange(month.year, month.month)[1])
+
+
+def _ratio(numerator: float | None, denominator: float | None) -> float | None:
+    """``numerator / denominator`` when both are known and the denominator is non-zero."""
+    if numerator is None or denominator is None or denominator == 0:
         return None
-    if isinstance(value, int | float | Decimal):
-        result = float(value)
-        return result if math.isfinite(result) else None
-    return None
+    return numerator / denominator
 
 
-def _positive(value: Any) -> float | None:
-    """Float when the value is a positive finite number, else None."""
-    result = _as_float(value)
-    return result if result is not None and result > 0 else None
+def _positive_ratio(numerator: float | None, denominator: float | None) -> float | None:
+    """A ratio whose denominator must be positive (multiples of losses are meaningless)."""
+    return _ratio(numerator, denominator) if denominator is not None and denominator > 0 else None
 
 
-def _statement_known_at(
-    *,
-    filed_at: datetime | None,
-    period_end: date | None,
-    as_of: date,
-) -> bool:
-    """Whether the statement was public knowledge at ``as_of``.
-
-    Uses ``filed_at`` when available (EDGAR); otherwise the conservative
-    ``period_end + 90 days`` default.
-    """
-    if filed_at is not None:
-        known = filed_at.date() if filed_at.tzinfo else filed_at.date()
-    elif period_end is not None:
-        known = period_end + timedelta(days=_DEFAULT_FILING_LAG_DAYS)
-    else:
-        return False
-    return known <= as_of
-
-
-def _effective_statements(
-    statements: dict[str, dict[str, Any]] | None,
-    *,
-    current_visible: bool,
-) -> dict[str, dict[str, Any]] | None:
-    """The statement view as known at the feature date.
-
-    When the latest statement is already filed, its ``current``/``prior``
-    values are used as-is. When it is NOT yet filed, the most recent
-    *known* statement is the prior year — so ``prior`` becomes the
-    effective current value and growth (which would need two known
-    periods) is unavailable.
-    """
-    if statements is None:
+def _growth(current: float | None, prior: float | None) -> float | None:
+    """Year-over-year growth (decimal fraction); needs a positive prior value."""
+    if current is None or prior is None or prior <= 0:
         return None
-    if current_visible:
-        return statements
-    # Fall back one year: prior values become the effective current.
+    return current / prior - 1
+
+
+class _FactBook:
+    """First-reported facts of one ticker, queried as known at a date."""
+
+    def __init__(self, facts: list[Fact]) -> None:
+        self._by_concept: dict[str, list[Fact]] = {}
+        for fact in sorted(facts, key=lambda f: f.period_end):
+            if math.isfinite(fact.value):
+                self._by_concept.setdefault(fact.concept, []).append(fact)
+
+    def latest(
+        self, concept: str, as_of: date, max_age_days: int = MAX_FACT_AGE_DAYS
+    ) -> Fact | None:
+        """The newest fresh fact of ``concept`` already filed at ``as_of``."""
+        for fact in reversed(self._by_concept.get(concept, [])):
+            if fact.filed_on <= as_of and fact.period_end <= as_of:
+                return fact if (as_of - fact.period_end).days <= max_age_days else None
+        return None
+
+    def prior(self, concept: str, current: Fact, as_of: date) -> Fact | None:
+        """The previous fiscal year's fact of ``concept``, if filed by ``as_of``."""
+        for fact in self._by_concept.get(concept, []):
+            gap = (current.period_end - fact.period_end).days
+            if _PRIOR_YEAR_MIN_DAYS <= gap <= _PRIOR_YEAR_MAX_DAYS and fact.filed_on <= as_of:
+                return fact
+        return None
+
+
+def _split_factor(splits: list[SplitEvent], after: date, until: date | None = None) -> float:
+    """Product of split ratios with ``after < date`` (and ``date ≤ until`` when given)."""
+    factor = 1.0
+    for split in splits:
+        if split.date > after and (until is None or split.date <= until):
+            factor *= split.ratio
+    return factor
+
+
+def _shares_at(book: _FactBook, splits: list[SplitEvent], as_of: date) -> float | None:
+    """Shares outstanding on ``as_of``'s basis: cover-page count, else weighted average.
+
+    A cover-page count is on the basis of its count date; a 10-K's weighted average is
+    restated to the basis of its filing date (splits before issuance are retroactive).
+    """
+    cover = book.latest(_COVER_SHARES, as_of, MAX_SHARE_COUNT_AGE_DAYS)
+    if cover is not None and cover.value > 0:
+        return cover.value * _split_factor(splits, cover.period_end, as_of)
+    average = book.latest("wavg_shares", as_of)
+    if average is None or average.value <= 0:
+        return None
+    return average.value * _split_factor(splits, average.filed_on, as_of)
+
+
+def _price_features(
+    bars: dict[int, MonthlyBar], index: int, raw_price: float
+) -> dict[str, float | None]:
+    """Momentum, risk and dividend features from monthly bars (today's basis)."""
+
+    def adj(offset: int) -> float | None:
+        bar = bars.get(index - offset)
+        return bar.adj_close if bar is not None and bar.adj_close > 0 else None
+
+    def total_return(newer: int, older: int) -> float | None:
+        new, old = adj(newer), adj(older)
+        return None if new is None or old is None else new / old - 1
+
+    current = bars[index]
+    window = [bars.get(index - k) for k in range(_LOOKBACK_MONTHS)]
+    closes = [adj(k) for k in range(_LOOKBACK_MONTHS + 1)]
+    vol: float | None = None
+    if all(c is not None for c in closes):
+        series = [c for c in reversed(closes) if c is not None]
+        logs = [math.log(b / a) for a, b in zip(series, series[1:], strict=False)]
+        mean = sum(logs) / len(logs)
+        vol = math.sqrt(sum((x - mean) ** 2 for x in logs) / len(logs) * _MONTHS_PER_YEAR)
+    highs = [b.high for b in window if b is not None and b.high is not None and b.high > 0]
+    dividends = [b.dividend if b is not None else None for b in window]
+    dividend_total = None if any(d is None for d in dividends) else sum(d for d in dividends if d)
     return {
-        concept: {"current": payload.get("prior"), "prior": None}
-        for concept, payload in statements.items()
-        if isinstance(payload, dict)
+        "price_log": math.log(raw_price),
+        "mom_12_1": total_return(1, _LOOKBACK_MONTHS),
+        "mom_6": total_return(0, 6),
+        "mom_1": total_return(0, 1),
+        "ret_36_12": total_return(_LOOKBACK_MONTHS, _LONG_LOOKBACK_MONTHS),
+        "vol_12": vol,
+        "dist_52w_high": current.close / max(highs) - 1 if highs else None,
+        "dividend_yield": _ratio(dividend_total, current.close),
     }
 
 
-def _zscore(value: float, cross_section: list[float]) -> float | None:
-    """Population z-score of ``value`` within the cross-section."""
-    if len(cross_section) < _MIN_CROSS_SECTION:
-        return None
-    mean = sum(cross_section) / len(cross_section)
-    variance = sum((x - mean) ** 2 for x in cross_section) / len(cross_section)
-    sd = math.sqrt(variance)
-    if sd == 0:
-        return None
-    return (value - mean) / sd
-
-
-def _sector_zscores(
-    snapshot: dict[str, Any] | None,
-    sector_peers: list[dict[str, Any]],
+def _fundamental_features(
+    book: _FactBook, splits: list[SplitEvent], as_of: date, raw_price: float
 ) -> dict[str, float | None]:
-    """Sector-relative z-scores for the valuation multiples (§6.1).
-
-    Non-positive values are excluded from cross-sections (negative P/E
-    is not a cheap P/E — same rule as the Value pillar).
-    """
-    snapshot = snapshot or {}
-    z: dict[str, float | None] = {}
-    for metric in ("pe_ratio", "pb_ratio", "ps_ratio", "ev_ebitda", "peg"):
-        target = _positive(snapshot.get(metric))
-        if target is None:
-            z[f"{metric.removesuffix('_ratio').removesuffix('_ebitda').removesuffix('peg')}_z"] = (
-                None
-            )
-            continue
-        cross_section = [
-            v for peer in sector_peers if (v := _positive(peer.get(metric))) is not None
-        ]
-        z[f"{metric.removesuffix('_ratio').removesuffix('_ebitda').removesuffix('peg')}_z"] = (
-            _zscore(target, cross_section)
+    """Valuation, quality, growth and investment features known at ``as_of``."""
+    latest = {
+        concept: book.latest(concept, as_of)
+        for concept in (
+            "revenue",
+            "net_income",
+            "gross_profit",
+            "cost_of_revenue",
+            "operating_income",
+            "rnd",
+            "ocf",
+            "capex",
+            "assets",
+            "liabilities",
+            "equity",
+            "assets_current",
+            "liabilities_current",
+            "retained_earnings",
+            "wavg_shares",
         )
-    return z
-
-
-def _profitability_features(
-    statements: dict[str, dict[str, Any]] | None,
-) -> dict[str, float | None]:
-    """ROE, ROA, gross margin, FCF margin, growth from statements."""
-    if not statements:
-        return {
-            "roe": None,
-            "roa": None,
-            "gross_margin": None,
-            "fcf_margin": None,
-            "revenue_growth": None,
-            "eps_growth": None,
-        }
-
-    def get(concept: str, period: str) -> Any:
-        return statements.get(concept, {}).get(period)
-
-    def ratio(num: Any, den: Any) -> float | None:
-        n, d = _as_float(num), _as_float(den)
-        if n is None or d is None or d == 0:
-            return None
-        return n / d
-
-    def growth(current: Any, prior: Any) -> float | None:
-        c, p = _as_float(current), _as_float(prior)
-        if c is None or p is None or p == 0:
-            return None
-        return c / p - 1
-
-    ocf = _as_float(get("NetCashProvidedByUsedInOperatingActivities", "current"))
-    capex = _as_float(get("PaymentsToAcquirePropertyPlantAndEquipment", "current"))
-    revenue = _as_float(get("Revenues", "current"))
-    fcf = None if ocf is None else (ocf - (capex or 0.0))
-    return {
-        "roe": ratio(get("NetIncomeLoss", "current"), get("StockholdersEquity", "current")),
-        "roa": ratio(get("NetIncomeLoss", "current"), get("Assets", "current")),
-        "gross_margin": ratio(get("GrossProfit", "current"), get("Revenues", "current")),
-        "fcf_margin": ratio(fcf, revenue),
-        "revenue_growth": growth(get("Revenues", "current"), get("Revenues", "prior")),
-        "eps_growth": growth(
-            get("EarningsPerShareDiluted", "current"),
-            get("EarningsPerShareDiluted", "prior"),
-        ),
     }
+    v = {concept: (fact.value if fact else None) for concept, fact in latest.items()}
 
+    def prior(concept: str) -> float | None:
+        fact = latest[concept]
+        previous = None if fact is None else book.prior(concept, fact, as_of)
+        return None if previous is None else previous.value
 
-def _altman_z(statements: dict[str, dict[str, Any]] | None) -> float | None:
-    """Altman Z from statement concepts; None when inputs are missing.
-
-    Uses the manufacturer weights (§6.3); a missing input yields None —
-    the model handles NaN, a fabricated 0 would be a fake safety signal.
-    """
-
-    def get(concept: str) -> Any:
-        return statements.get(concept, {}).get("current") if statements else None
-
-    def ratio(num: Any, den: Any) -> float | None:
-        n, d = _as_float(num), _as_float(den)
-        if n is None or d is None or d == 0:
+    def prior_shares() -> float | None:
+        """Last year's share count on this year's filing basis (splits in between applied)."""
+        fact = latest["wavg_shares"]
+        previous = None if fact is None else book.prior("wavg_shares", fact, as_of)
+        if fact is None or previous is None:
             return None
-        return n / d
+        return previous.value * _split_factor(splits, previous.filed_on, fact.filed_on)
 
-    x1 = ratio(
-        _sub(get("AssetsCurrent"), get("LiabilitiesCurrent")),
-        get("Assets"),
+    shares = _shares_at(book, splits, as_of)
+    market_cap = raw_price * shares if shares is not None else None
+    gross_profit = v["gross_profit"]
+    if gross_profit is None and v["revenue"] is not None and v["cost_of_revenue"] is not None:
+        gross_profit = v["revenue"] - v["cost_of_revenue"]
+    prior_ni, prior_assets = prior("net_income"), prior("assets")
+    prior_roa = _ratio(prior_ni, prior_assets)
+    roa = _ratio(v["net_income"], v["assets"])
+    free_cash_flow = (
+        v["ocf"] - v["capex"] if v["ocf"] is not None and v["capex"] is not None else None
     )
-    x2 = ratio(get("RetainedEarnings"), get("Assets"))
-    x3 = ratio(get("OperatingIncomeLoss"), get("Assets"))
-    x4 = ratio(get("market_cap"), get("Liabilities"))
-    x5 = ratio(get("Revenues"), get("Assets"))
-    terms = [x1, x2, x3, x4, x5]
-    if any(term is None for term in terms):
-        return None
-    weights = (1.2, 1.4, 3.3, 0.6, 1.0)
-    return sum(w * float(t) for w, t in zip(weights, terms, strict=True) if t is not None)
-
-
-def _sub(a: Any, b: Any) -> Any:
-    """a − b when both are numeric, else None."""
-    x, y = _as_float(a), _as_float(b)
-    if x is None or y is None:
-        return None
-    return x - y
-
-
-def build_feature_row(
-    *,
-    ticker: str,
-    as_of: date,
-    price_history: list[tuple[date, Decimal]],
-    statements: dict[str, dict[str, Any]] | None,
-    snapshot: dict[str, Any] | None,
-    sector_peers: list[dict[str, Any]],
-    statement_filed_at: datetime | None = None,
-    statement_period_end: date | None = None,
-    graham_growth_g: float | None = None,
-    graham_bond_yield_y: float | None = None,
-) -> dict[str, float | None]:
-    """Build one feature row as known at ``as_of`` (point-in-time).
-
-    Args:
-        ticker: The company ticker (informational; not a feature).
-        as_of: The feature date — no data filed after this is visible.
-        price_history: (date, close) pairs, oldest first; only bars with
-            ``date <= as_of`` are used.
-        statements: Concept → ``{"current": v, "prior": pv}`` payloads
-            (EDGAR-sync shape), or None when unavailable.
-        snapshot: Quote-level fundamentals payload, or None.
-        sector_peers: Peer snapshot payloads for the z-scores.
-        statement_filed_at: The statement's filing timestamp (EDGAR).
-        statement_period_end: Fallback anchor when ``filed_at`` is absent.
-        graham_growth_g: Expected growth % for the MoS feature.
-        graham_bond_yield_y: AAA yield % for the MoS feature.
-
-    Returns:
-        A feature-name → value dict covering :data:`FEATURE_COLUMNS`;
-        missing inputs are ``None``. The row also carries the ``ticker``
-        under a non-numeric key for the matrix builder (not a feature).
-    """
-    # Point-in-time gate: the latest statement is visible only once filed;
-    # before that, the prior year's (already-known) values are used.
-    current_visible = _statement_known_at(
-        filed_at=statement_filed_at,
-        period_end=statement_period_end,
-        as_of=as_of,
-    )
-    visible_statements = _effective_statements(statements, current_visible=current_visible)
-
-    # Price history strictly up to as_of (no future bars).
-    visible_prices = [point for point in price_history if point[0] <= as_of]
-    last_price = _positive(visible_prices[-1][1]) if visible_prices else None
-
-    snapshot = snapshot or {}
-
-    # Values are float|None per feature; the ticker rides on the row under
-    # a non-numeric key for the matrix builder (stripped from features).
-    row: dict[str, Any] = {}
-
-    # --- Paper features (§6.1) ---
-    market_cap = _positive(snapshot.get("market_cap"))
-    row["market_cap_log"] = math.log(market_cap) if market_cap else None
-    row["book_value"] = _as_float(snapshot.get("book_value"))
-    row["dividend_yield"] = _as_float(snapshot.get("dividend_yield"))
-    row["eps_ttm"] = _as_float(
-        visible_statements.get("EarningsPerShareDiluted", {}).get("current")
-        if visible_statements
+    accruals = (
+        _ratio(v["net_income"] - v["ocf"], v["assets"])
+        if v["net_income"] is not None and v["ocf"] is not None
         else None
     )
-    row["pe_ratio"] = _positive(snapshot.get("pe_ratio"))
-    row["pb_ratio"] = _positive(snapshot.get("pb_ratio"))
-    row["ps_ratio"] = _positive(snapshot.get("ps_ratio"))
-    row["price_log"] = math.log(last_price) if last_price else None
-
-    # --- Extension: sector-relative valuation z-scores ---
-    row.update(_sector_zscores(snapshot, sector_peers))
-
-    # --- Extension: Graham margin of safety (§6.1 intrinsic-value anchor) ---
-    if last_price and row["eps_ttm"] is not None and row["eps_ttm"] > 0:
-        effective_growth = graham_growth_g if graham_growth_g is not None else 0.0
-        effective_yield = graham_bond_yield_y if graham_bond_yield_y is not None else 4.4
-        v = graham_intrinsic_value(
-            eps=row["eps_ttm"], growth_g=effective_growth, bond_yield_y=effective_yield
-        )
-        row["graham_mos"] = margin_of_safety(intrinsic_v=v, price=last_price)
-    else:
-        row["graham_mos"] = None
-
-    # --- Extension: profitability & growth ---
-    row.update(_profitability_features(visible_statements))
-
-    # --- Extension: momentum & risk from prices ---
-    row["momentum_6m"] = momentum(visible_prices, 6)
-    row["momentum_12m"] = momentum(visible_prices, 12)
-    range_52 = week_52_range(visible_prices)
-    if range_52 is not None and last_price:
-        high = float(range_52[0])
-        row["dist_from_52w_high"] = last_price / high - 1 if high > 0 else None
-    else:
-        row["dist_from_52w_high"] = None
-    row["vol_1y"] = annualized_volatility(visible_prices)
-
-    # --- Extension: Altman Z (bankruptcy risk) ---
-    if visible_statements is not None:
-        enriched = dict(visible_statements)
-        enriched["market_cap"] = {"current": market_cap, "prior": None}
-        row["altman_z"] = _altman_z(enriched)
-    else:
-        row["altman_z"] = None
-
-    # The ticker rides on the row under a non-numeric key so the matrix
-    # builder can label rows (stripped from the feature values).
-    row["ticker"] = ticker
-    return row
+    return {
+        "market_cap_log": math.log(market_cap) if market_cap else None,
+        "book_value_per_share": _ratio(v["equity"], shares),
+        "eps": _ratio(v["net_income"], shares),
+        "pe_ratio": _positive_ratio(market_cap, v["net_income"]),
+        "pb_ratio": _positive_ratio(market_cap, v["equity"]),
+        "ps_ratio": _positive_ratio(market_cap, v["revenue"]),
+        "earnings_yield": _ratio(v["net_income"], market_cap),
+        "book_to_market": _ratio(v["equity"], market_cap),
+        "sales_yield": _ratio(v["revenue"], market_cap),
+        "cf_yield": _ratio(v["ocf"], market_cap),
+        "fcf_yield": _ratio(free_cash_flow, market_cap),
+        "roe": _positive_ratio(v["net_income"], v["equity"]),
+        "roa": roa,
+        "gross_margin": _ratio(gross_profit, v["revenue"]),
+        "op_margin": _ratio(v["operating_income"], v["revenue"]),
+        "gp_assets": _ratio(gross_profit, v["assets"]),
+        "accruals": accruals,
+        "leverage": _ratio(v["liabilities"], v["assets"]),
+        "current_ratio": _ratio(v["assets_current"], v["liabilities_current"]),
+        "altman_z": _altman_z(v, market_cap),
+        "rev_growth": _growth(v["revenue"], prior("revenue")),
+        "ni_growth": _growth(v["net_income"], prior_ni),
+        "asset_growth": _growth(v["assets"], prior_assets),
+        "share_issuance": _growth(v["wavg_shares"], prior_shares()),
+        "roa_change": roa - prior_roa if roa is not None and prior_roa is not None else None,
+        "rnd_sales": _ratio(v["rnd"], v["revenue"]),
+    }
 
 
-def build_feature_matrix(rows: list[dict[str, Any]]) -> FeatureMatrix:
-    """Assemble feature rows into the versioned matrix.
+def _altman_z(v: dict[str, float | None], market_cap: float | None) -> float | None:
+    """Altman (1968) Z-score from the facts known at the row date (None if any input is missing)."""
+    names = (
+        "assets",
+        "liabilities",
+        "assets_current",
+        "liabilities_current",
+        "retained_earnings",
+        "operating_income",
+        "revenue",
+    )
+    if market_cap is None or any(v[n] is None for n in names):
+        return None
+    assets, liabilities = v["assets"], v["liabilities"]
+    if not assets or assets <= 0 or not liabilities or liabilities <= 0:
+        return None
+    a, b, c, d, e = _ALTMAN_WEIGHTS
+    working_capital = float(v["assets_current"] or 0) - float(v["liabilities_current"] or 0)
+    return (
+        a * working_capital / assets
+        + b * float(v["retained_earnings"] or 0) / assets
+        + c * float(v["operating_income"] or 0) / assets
+        + d * market_cap / liabilities
+        + e * float(v["revenue"] or 0) / assets
+    )
+
+
+def build_ticker_panel(
+    data: TickerData, *, start: date, today: date | None = None
+) -> list[PanelRow]:
+    """Build one ticker's monthly point-in-time rows from ``start`` on.
 
     Args:
-        rows: Feature rows from :func:`build_feature_row`, in the desired
-            row order. Each row carries its ``ticker`` under a
-            non-numeric key (stripped from the feature values).
+        data: The ticker's bars, splits, facts and S&P 500 entry date.
+        start: First row date (rows dated before it are skipped).
+        today: The current date. The running month's row is dated ``today``, and a
+            forward window ending after ``today`` has no return yet. None means every
+            bar is a completed month.
 
     Returns:
-        A :class:`FeatureMatrix` with the stable column order.
+        Rows in date order. A row exists for each month with a bar and a bar 12 months
+        earlier. ``forward_return`` needs the bar exactly 12 months later.
+    """
+    bars = {
+        _month_index(bar.month): bar for bar in data.bars if bar.close > 0 and bar.adj_close > 0
+    }
+    splits = sorted(data.splits, key=lambda s: s.date)
+    book = _FactBook(data.facts)
+    rows: list[PanelRow] = []
+    for index in sorted(bars):
+        bar = bars[index]
+        as_of = _month_end(bar.month)
+        if today is not None:
+            if bar.month > today:
+                continue
+            as_of = min(as_of, today)
+        if as_of < start or index - _LOOKBACK_MONTHS not in bars:
+            continue
+        raw_price = bar.close * _split_factor(splits, as_of)
+        features = {
+            **_price_features(bars, index, raw_price),
+            **_fundamental_features(book, splits, as_of, raw_price),
+        }
+        forward = bars.get(index + FORWARD_MONTHS)
+        is_complete = forward is not None and (today is None or _month_end(forward.month) <= today)
+        rows.append(
+            PanelRow(
+                ticker=data.ticker,
+                as_of=as_of,
+                features={column: features.get(column) for column in FEATURE_COLUMNS},
+                forward_return=(
+                    forward.adj_close / bar.adj_close - 1 if is_complete and forward else None
+                ),
+                in_training_population=(
+                    data.clean_history
+                    and data.sp500_added is not None
+                    and data.sp500_added <= as_of
+                ),
+            )
+        )
+    return rows
+
+
+def build_feature_matrix(rows: list[PanelRow]) -> FeatureMatrix:
+    """Assemble panel rows into the versioned matrix (``None`` kept for missing values).
 
     Raises:
-        FeatureBuildError: When ``rows`` is empty (a caller bug — an
-            empty matrix would silently train/predict on nothing).
+        FeatureBuildError: When ``rows`` is empty (a caller bug: an empty matrix would
+            silently train or predict on nothing).
     """
     if not rows:
         raise FeatureBuildError("cannot build a feature matrix from zero rows")
-    values = [[row.get(column) for column in FEATURE_COLUMNS] for row in rows]
     return FeatureMatrix(
         feature_set_version=FEATURE_SET_VERSION,
         columns=list(FEATURE_COLUMNS),
-        tickers=[str(row.get("ticker") or "") for row in rows],
-        as_of_dates=[],
-        values=values,
+        tickers=[row.ticker for row in rows],
+        as_of_dates=[row.as_of for row in rows],
+        values=[[row.features.get(column) for column in FEATURE_COLUMNS] for row in rows],
     )

@@ -1,225 +1,134 @@
-"""Label construction & walk-forward training tests (P3.2, design §6.1).
+"""Walk-forward validation tests (features-v2, design §6.1).
 
-- Label: y = 1 iff adj_close(t+1y)/adj_close(t) − 1 ≥ 10% (adjusted
-  closes handle splits/dividends).
-- Training: walk-forward expanding-window CV only — train on years ≤ T,
-  test on T+1. No random k-fold anywhere (leakage).
-- Class imbalance handled with class weights, not resampling.
+- Label: 1-year total return ≥ 10% (the paper's label).
+- Expanding window by test year with a 12-month embargo: a training row's label
+  window must end before the first test month starts — otherwise the model is
+  graded on returns it partly saw.
+- AUC is measured within each month (stocks ranked against each other on the same
+  date) and averaged; the top-minus-bottom decile return spread is reported too.
+- Missing values reach the model as NaN (never 0).
 """
 
 from __future__ import annotations
 
-from datetime import date, timedelta
-from decimal import Decimal
+from datetime import date
 
+import numpy as np
 import pytest
-from app.ml.features import FEATURE_COLUMNS, FeatureMatrix
 from app.ml.train import (
-    FoldMetrics,
+    LABEL_THRESHOLD,
     TrainError,
-    build_labels,
-    walk_forward_train,
+    is_positive,
+    leaf_size,
+    make_model,
+    top_bottom_spread,
+    walk_forward,
+    within_month_auc,
 )
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
+
+def _panel(years: range, per_month: int = 40, seed: int = 3, signal: float = 1.0):
+    """Synthetic monthly panel: feature 0 drives the forward return when ``signal`` > 0."""
+    rng = np.random.default_rng(seed)
+    dates, rows, returns = [], [], []
+    for year in years:
+        for month in range(1, 13):
+            for _ in range(per_month):
+                x = rng.normal(size=3)
+                dates.append(date(year, month, 28))
+                rows.append(x)
+                returns.append(0.08 + signal * 0.2 * x[0] + rng.normal(scale=0.05))
+    return np.array(rows), np.array(returns), dates
 
 
-def _price_map(*, start: float, yearly: float, years: int, end: date) -> dict[date, Decimal]:
-    """A deterministic price map: value grows ``yearly``× per year."""
-    prices: dict[date, Decimal] = {}
-    value = start
-    for y in range(years + 1):
-        day = end - timedelta(days=365 * (years - y))
-        prices[day] = Decimal(str(round(value, 6)))
-        value *= yearly
-    return prices
+def test_label_is_a_return_of_at_least_ten_percent() -> None:
+    assert LABEL_THRESHOLD == 0.10
+    assert is_positive(np.array([0.0999, 0.10, 0.5])).tolist() == [0, 1, 1]
 
 
-def _matrix_for_dates(dates: list[date], tickers: list[str]) -> FeatureMatrix:
-    """A feature matrix with one row per (ticker, date) pair."""
-    rows: list[list[float | None]] = []
-    all_tickers: list[str] = []
-    as_of: list[date] = []
-    for day in dates:
-        for ticker in tickers:
-            all_tickers.append(ticker)
-            as_of.append(day)
-            rows.append([0.5] * len(FEATURE_COLUMNS))
-    return FeatureMatrix(
-        feature_set_version="features-v1",
-        columns=list(FEATURE_COLUMNS),
-        tickers=all_tickers,
-        as_of_dates=as_of,
-        values=rows,
-    )
+def test_leaf_size_is_fifty_rows_but_shrinks_for_tiny_training_sets() -> None:
+    assert leaf_size(1_000_000) == 50
+    assert leaf_size(200) == 20
+    assert leaf_size(10) == 5
 
 
-# ---------------------------------------------------------------------------
-# Label construction
-# ---------------------------------------------------------------------------
+def test_model_accepts_missing_values() -> None:
+    x = np.array([[np.nan, 1.0], [0.5, np.nan], [1.0, 2.0], [2.0, 3.0]] * 10)
+    y = np.array([0, 1, 0, 1] * 10)
+
+    proba = make_model(len(y), n_estimators=5).fit(x, y).predict_proba(x)
+
+    assert proba.shape == (40, 2)
 
 
-def test_label_is_10pct_over_one_year_on_adj_close() -> None:
-    """y = 1 iff the adjusted close rises ≥ 10% over one year."""
-    end = date(2025, 12, 31)
-    # +15% over the year → positive label.
-    up = _price_map(start=100.0, yearly=1.15, years=1, end=end)
-    # +5% over the year → negative label.
-    flat = _price_map(start=100.0, yearly=1.05, years=1, end=end)
-    # Exactly +10% → positive (threshold is inclusive).
-    exact = _price_map(start=100.0, yearly=1.10, years=1, end=end)
+def test_walk_forward_embargo_keeps_label_windows_out_of_the_test_year() -> None:
+    x, returns, dates = _panel(range(2010, 2017))
 
-    labels = build_labels(
-        prices={"UP": up, "FLAT": flat, "EXACT": exact},
-        feature_dates=[date(2024, 12, 31)],
-    )
-    assert labels[("UP", date(2024, 12, 31))] == 1
-    assert labels[("FLAT", date(2024, 12, 31))] == 0
-    assert labels[("EXACT", date(2024, 12, 31))] == 1
+    folds = walk_forward(x, returns, dates, n_estimators=10, min_train_years=3)
+
+    first = folds[0]
+    assert first.metrics.test_year == 2014
+    # Labels of 2012 rows end in 2013 (before 2014 starts); 2013 rows would leak.
+    assert first.train_end == date(2012, 12, 28)
+    assert all(d.year == 2014 for d in first.test_dates)
+    assert [f.metrics.test_year for f in folds] == [2014, 2015, 2016]
 
 
-def test_label_missing_forward_price_is_none() -> None:
-    """No price one year later → label is None (excluded from training)."""
-    end = date(2025, 12, 31)
-    prices = _price_map(start=100.0, yearly=1.2, years=1, end=end)
-    labels = build_labels(
-        prices={"UP": prices},
-        feature_dates=[date(2025, 6, 1)],  # forward date beyond the data
-    )
-    assert labels[("UP", date(2025, 6, 1))] is None
+def test_walk_forward_learns_a_real_signal() -> None:
+    x, returns, dates = _panel(range(2010, 2017))
+
+    folds = walk_forward(x, returns, dates, n_estimators=25, min_train_years=3)
+
+    assert all(f.metrics.auc is not None and f.metrics.auc > 0.75 for f in folds)
+    assert all(f.metrics.top_bottom_spread is not None for f in folds)
+    assert all((f.metrics.top_bottom_spread or 0) > 0.2 for f in folds)
+    assert folds[0].metrics.months == 12
 
 
-def test_label_uses_adj_close_not_raw_close() -> None:
-    """The label reads the adjusted close (splits/dividends handled).
+def test_walk_forward_on_noise_is_close_to_a_coin_flip() -> None:
+    x, returns, dates = _panel(range(2010, 2017), signal=0.0)
 
-    A 2-for-1 split: raw close halves but adj_close is continuous — the
-    label must reflect the adjusted series.
-    """
-    day = date(2024, 12, 31)
-    prices = {
-        day: Decimal("100.00"),
-        day + timedelta(days=365): Decimal("120.00"),  # adj: +20%
-    }
-    labels = build_labels(prices={"SPLIT": prices}, feature_dates=[day])
-    assert labels[("SPLIT", day)] == 1
+    folds = walk_forward(x, returns, dates, n_estimators=25, min_train_years=3)
+    mean_auc = float(np.mean([f.metrics.auc for f in folds]))
+
+    assert mean_auc == pytest.approx(0.5, abs=0.06)
 
 
-# ---------------------------------------------------------------------------
-# Walk-forward splits
-# ---------------------------------------------------------------------------
+def test_walk_forward_needs_enough_years() -> None:
+    x, returns, dates = _panel(range(2020, 2023))
 
-
-def test_walk_forward_splits_never_leak_future() -> None:
-    """Every fold trains strictly on years ≤ T and tests on T+1."""
-    years = [2020, 2021, 2022, 2023, 2024]
-    dates = [date(y, 6, 30) for y in years]
-    tickers = ["AAA", "BBB"]
-    matrix = _matrix_for_dates(dates, tickers)
-    labels = {
-        (ticker, day): (1 if (day.year + ord(ticker[0])) % 2 == 0 else 0)
-        for day in dates
-        for ticker in tickers
-    }
-
-    folds = walk_forward_train(matrix, labels, min_train_years=2)
-    assert len(folds) == len(years) - 2  # first 2 years are train-only seed
-
-    for fold in folds:
-        train_years = {day.year for day in fold.train_dates}
-        test_years = {day.year for day in fold.test_dates}
-        assert max(train_years) < min(test_years), "leakage: train overlaps test years"
-        assert test_years == {max(train_years) + 1}, "test must be exactly T+1"
-
-
-def test_walk_forward_expanding_window() -> None:
-    """The training window grows each fold (expanding, not rolling)."""
-    years = [2020, 2021, 2022, 2023, 2024]
-    dates = [date(y, 6, 30) for y in years]
-    matrix = _matrix_for_dates(dates, ["AAA"])
-    labels = {("AAA", day): 1 for day in dates}
-
-    folds = walk_forward_train(matrix, labels, min_train_years=2)
-    sizes = [len(fold.train_dates) for fold in folds]
-    assert sizes == sorted(sizes) and len(set(sizes)) == len(sizes)
-
-
-def test_insufficient_history_raises_typed_error() -> None:
-    """Fewer years than min_train_years + 1 → typed error, not a bad fold."""
-    dates = [date(2024, 6, 30)]
-    matrix = _matrix_for_dates(dates, ["AAA"])
-    labels = {("AAA", dates[0]): 1}
     with pytest.raises(TrainError):
-        walk_forward_train(matrix, labels, min_train_years=2)
+        walk_forward(x, returns, dates, n_estimators=5, min_train_years=3)
 
 
-# ---------------------------------------------------------------------------
-# Class imbalance
-# ---------------------------------------------------------------------------
+def test_walk_forward_rejects_misaligned_inputs() -> None:
+    x, returns, dates = _panel(range(2010, 2016))
 
-
-def test_class_weights_handle_imbalance() -> None:
-    """A 9:1 imbalanced fold still trains (class weights, no resampling)."""
-    dates = [date(y, 6, 30) for y in range(2018, 2025)]  # 7 years
-    tickers = [f"T{i:02d}" for i in range(10)]
-    matrix = _matrix_for_dates(dates, tickers)
-    # 9 of 10 tickers are negative every year; one is positive.
-    labels: dict[tuple[str, date], int | None] = {}
-    for day in dates:
-        for ticker in tickers:
-            labels[(ticker, day)] = 1 if ticker == "T00" else 0
-
-    folds = walk_forward_train(matrix, labels, min_train_years=3)
-    assert folds, "imbalanced data must still produce folds"
-    assert all(fold.metrics.auc is not None for fold in folds)
-
-
-def test_all_one_class_fold_reports_degenerate() -> None:
-    """A fold with a single class in test reports degenerate metrics."""
-    dates = [date(y, 6, 30) for y in range(2020, 2025)]
-    matrix = _matrix_for_dates(dates, ["AAA", "BBB"])
-    labels: dict[tuple[str, date], int | None] = {}
-    for day in dates:
-        for ticker in ("AAA", "BBB"):
-            labels[(ticker, day)] = 1  # every label positive
-
-    folds = walk_forward_train(matrix, labels, min_train_years=2)
-    assert folds
-    last = folds[-1]
-    assert last.metrics.auc is None  # AUC undefined for one class
-    assert last.metrics.degenerate is True
-
-
-# ---------------------------------------------------------------------------
-# Metrics
-# ---------------------------------------------------------------------------
-
-
-def test_fold_metrics_shape() -> None:
-    """FoldMetrics carries AUC (primary) + accuracy/precision/recall."""
-    metrics = FoldMetrics(
-        train_year=2023,
-        test_year=2024,
-        auc=0.71,
-        accuracy=0.65,
-        precision=0.6,
-        recall=0.55,
-        n_train=100,
-        n_test=50,
-    )
-    assert metrics.auc == 0.71
-    assert metrics.degenerate is False
-
-
-def test_empty_matrix_raises_typed_error() -> None:
-    """An empty matrix is a caller bug — typed error."""
-    empty = FeatureMatrix(
-        feature_set_version="features-v1",
-        columns=list(FEATURE_COLUMNS),
-        tickers=[],
-        as_of_dates=[],
-        values=[],
-    )
     with pytest.raises(TrainError):
-        walk_forward_train(empty, {}, min_train_years=2)
+        walk_forward(x, returns[:-1], dates, n_estimators=5)
+
+
+def test_within_month_auc_ranks_stocks_on_the_same_date() -> None:
+    """Pooled AUC would reward predicting which *month* was good; within-month does not."""
+    dates = [date(2020, 1, 31)] * 4 + [date(2020, 2, 29)] * 4
+    y = np.array([0, 0, 1, 1, 0, 0, 1, 1])
+    scores = np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8])
+
+    assert within_month_auc(y, scores, dates) == pytest.approx(1.0)
+
+
+def test_within_month_auc_skips_single_class_months() -> None:
+    dates = [date(2020, 1, 31)] * 2 + [date(2020, 2, 29)] * 2
+    y = np.array([1, 1, 0, 1])
+    scores = np.array([0.9, 0.1, 0.2, 0.8])
+
+    assert within_month_auc(y, scores, dates) == pytest.approx(1.0)
+    assert within_month_auc(np.array([1, 1]), np.array([0.2, 0.3]), dates[:2]) is None
+
+
+def test_top_bottom_spread_is_the_return_gap_of_the_extreme_deciles() -> None:
+    dates = [date(2020, 1, 31)] * 20
+    scores = np.arange(20, dtype=float)
+    returns = np.array([-0.1] * 2 + [0.0] * 16 + [0.3] * 2)
+
+    assert top_bottom_spread(returns, scores, dates) == pytest.approx(0.4)

@@ -30,21 +30,23 @@ defaults: w = (0.25, 0.12, 0.22, 0.16, 0.13, 0.12)
 7. Price/Sales Ratio
 8. Current stock price
 
-**Modernization for v1 (keeping the paper's spirit, fixing its weaknesses):**
+**Modernisation (features-v2, decision 18).** This keeps the paper's spirit and fixes its weaknesses. Full detail is in [ML pipeline §1–9](ml-pipeline.md).
 
-- **Label:** `y = 1` if `adj_close(t+1y) / adj_close(t) − 1 ≥ 10%`, else `0` (adjusted closes handle splits/dividends; the original used raw Yahoo quotes).
-- **Features:** the original 8 **plus** a documented extension set, because raw price/level features (price, market cap, book value) are non-stationary and sector-biased:
-  - Sector-relative valuation z-scores: P/E, P/B, P/S, EV/EBITDA, PEG vs. sector median
-  - Absolute valuation: **Graham margin of safety** — gives the classifier an intrinsic-value anchor, not just relative cheapness
-  - Profitability & quality: ROE, ROA, gross margin, FCF margin
-  - Growth: revenue growth YoY, EPS growth YoY
-  - Momentum: 6m and 12m total return, distance from 52w high
-  - Risk: annualized volatility (1y), Altman Z-Score
-  - The 8 original features are retained (market cap and price log-transformed) so the paper's method remains an identifiable subset; an ablation flag lets the UI show "paper-strict" vs "extended" model outputs.
-- **Model:** Random Forest (as in the paper) as the reference model, plus a gradient-boosted ensemble (LightGBM/XGBoost) as a challenger. Both are shown on the company page ("what the models said").
-- **Training protocol:** walk-forward/expanding-window CV (train on years ≤ T, test on T+1), repeated across the history; class imbalance handled with class weights; hyperparameters via time-series-safe search. Report AUC, accuracy, precision/recall per fold. **No random k-fold CV** (leakage).
-- **Point-in-time discipline:** features must be computed from data *as known at date t* (statement data lagged by filing delay — enabled by EDGAR `filed_at`; no survivorship-bias-free claim in v1 — documented limitation; universe history from current index membership is acceptable for v1 with a caveat).
-- **Output:** `P(up ≥10% in 1y)` ∈ [0,1] per ticker → pillar score = percentile of probability across universe × 100. Also emitted: label (`BUY` if P ≥ 0.6, `HOLD` 0.4–0.6, `AVOID` < 0.4) and top-5 SHAP feature contributions for the explainability panel.
+- **Label:** `y = 1` if the 12-month total return (adjusted close, dividends included) is ≥ 10%, else `0`. This is the paper's label.
+- **Features:** the original 8 (market cap and price log-transformed, per-share values on the share basis of the feature date), plus 26 extensions:
+  - value yields (earnings, book, sales, cash flow, free cash flow);
+  - quality (ROE, ROA, gross and operating margin, gross profit ÷ assets, accruals);
+  - health (leverage, current ratio, Altman Z);
+  - growth and investment (revenue, net income and asset growth, share issuance, ROA change, R&D ÷ sales);
+  - momentum and risk (12-1, 6- and 1-month returns, 36-12-month reversal, volatility, distance from the 52-week high).
+
+  Missing values stay missing and are never filled with 0.
+- **Data:** monthly point-in-time snapshots since 2010. SEC facts are used *as first reported*, with their original filing date. Prices are monthly since listing, with split events.
+- **Training population:** only companies that were already S&P 500 members on each date (survivorship handling).
+- **Model:** Random Forest with 300 trees, leaves of at least 50 rows, a third of the features per split and balanced class weights. Gradient boosting reached a similar AUC; the forest is kept as the paper's method.
+- **Validation:** walk-forward by test year, with an expanding window and a **12-month embargo** (training labels end before the test year starts). Metrics are the mean **within-month AUC** (stocks ranked against each other on the same date) and the top-minus-bottom decile return spread. **No random k-fold CV** (leakage).
+- **Quality gate:** mean AUC ≥ 0.53, AUC above 0.5 in ≥ 70% of test years, and a positive mean top-vs-bottom spread. The original 0.65 target is not reachable without leakage. The paper's 76.5% accuracy came from random splits and a ~59% base rate. Live results: mean AUC 0.531, 8 of 12 test years better than a coin flip (one short of the gate), and a top-minus-bottom decile spread of +7.9 points per year (see ML pipeline §7).
+- **Output:** `P(1-year return ≥ 10%)` ∈ [0,1] per ticker. The pillar score is the percentile of that probability across the universe × 100. Also emitted: a label (`BUY` if P ≥ 0.6, `HOLD` 0.4–0.6, `AVOID` < 0.4) and the top-5 SHAP feature contributions for the explainability panel. The ablation flag ("paper-strict" vs "extended") is kept for the company page.
 
 ## 3. Pillar 2 — Value
 

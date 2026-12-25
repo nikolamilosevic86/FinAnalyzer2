@@ -60,7 +60,7 @@ The system is a rewrite of the original FinAnalyzer desktop tool (Java/Swing, Ya
 | Full-universe refresh time | ≤ 4 h for ~3,100 tickers on the free-tier provider stack — no paid provider in v1 (rate-limit math in §5.1.1) |
 | Dashboard p95 latency | ≤ 2 s for ranked list (cached), ≤ 5 s cold |
 | Company page p95 latency | ≤ 1.5 s (cached) |
-| Model validation | Milosevic-style classifier ≥ 0.65 **AUC** (primary gate) and ≥ 60% directional accuracy on out-of-sample walk-forward test (paper reported 76.5% accuracy in its era; accuracy alone is misleading under class imbalance, so AUC is the binding metric) |
+| Model validation | Milosevic-style classifier passes the **realistic quality gate** on out-of-sample walk-forward tests with a 12-month embargo: mean within-month AUC ≥ 0.53, AUC above 0.5 in ≥ 70% of test years, positive top-vs-bottom decile spread (decision 18, docs/decisions.md; the original ≥ 0.65 target is not reachable without look-ahead or survivorship leakage, and the paper's 76.5% accuracy came from random splits) |
 | Sentiment pipeline | ≥ 90% of scored news items have both document sentiment and ≥ 1 aspect score |
 | Time-to-first-insight (UX) | A new user reaches a company dashboard in ≤ 3 clicks / 60 s from app open |
 | Explanation coverage (UX) | 100% of scores and charts render a "How to read this" help affordance |
@@ -588,7 +588,7 @@ The composite score is a weighted aggregate of **six pillars**. Each pillar is n
   - Risk: annualized volatility (1y), Altman Z-Score
   - The 8 original features are retained (market cap and price log-transformed) so the paper's method remains an identifiable subset; an ablation flag lets the UI show "paper-strict" vs "extended" model outputs.
 - **Model:** Random Forest (as in the paper) as the reference model, plus a gradient-boosted ensemble (LightGBM/XGBoost) as a challenger. Both are shown on the company page ("what the models said").
-- **Training protocol:** walk-forward/expanding-window CV (train on years ≤ T, test on T+1), repeated across the history; class imbalance handled with class weights; hyperparameters via time-series-safe search. Report AUC, accuracy, precision/recall per fold. **No random k-fold CV** (leakage).
+- **Training protocol:** walk-forward/expanding-window CV by test year with a 12-month embargo, on monthly point-in-time snapshots (first-reported SEC facts, point-in-time S&P 500 membership); class imbalance handled with class weights. Report within-month AUC, decile spread, accuracy, precision/recall per fold. **No random k-fold CV** (leakage). Current implementation: features-v2, see docs/ml-pipeline.md.
 - **Point-in-time discipline:** features must be computed from data *as known at date t* (statement data lagged by filing delay — enabled by EDGAR `filed_at`; no survivorship-bias-free claim in v1 — documented limitation; universe history from current index membership is acceptable for v1 with a caveat).
 - **Output:** `P(up ≥10% in 1y)` ∈ [0,1] per ticker → pillar score = percentile of probability across universe × 100. Also emitted: label (`BUY` if P ≥ 0.6, `HOLD` 0.4–0.6, `AVOID` < 0.4) and top-5 SHAP feature contributions for the explainability panel.
 

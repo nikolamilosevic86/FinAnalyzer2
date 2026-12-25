@@ -72,6 +72,23 @@ class MlFold(BaseModel):
     recall: float | None = Field(description="Recall of the positive class, decimal fraction")
     n_train: int = Field(description="Training rows")
     n_test: int = Field(description="Test rows")
+    top_bottom_spread: float | None = Field(
+        default=None,
+        description="Mean 1-year return of the top 10% minus the bottom 10%, decimal fraction",
+    )
+    months: int = Field(default=0, description="Test months with a defined within-month AUC")
+
+
+class MlGate(BaseModel):
+    """The three quality-gate criteria (all must hold)."""
+
+    min_mean_auc: float = Field(description="Minimum mean within-month AUC")
+    min_win_share: float = Field(
+        description="Minimum share of test years with AUC above 0.5, decimal fraction"
+    )
+    min_mean_spread: float = Field(
+        description="Mean top-vs-bottom decile return spread must exceed this, decimal fraction"
+    )
 
 
 class MlFeatureImportance(BaseModel):
@@ -89,8 +106,21 @@ class MlModelReport(BaseModel):
     model_version: str = Field(description="Unique model version")
     status: str = Field(description="ok | below_gate | skipped")
     passed_gate: bool = Field(description="Mean AUC reached the quality gate")
-    gate_auc: float = Field(description="Minimum mean AUC required (0.65)")
-    mean_auc: float | None = Field(description="Mean out-of-sample AUC across test years")
+    gate_auc: float = Field(description="Minimum mean AUC required (0.53)")
+    gate: MlGate | None = Field(description="Quality-gate criteria; null for older reports")
+    mean_auc: float | None = Field(
+        description="Mean out-of-sample AUC across test years (within-month)"
+    )
+    win_share: float | None = Field(
+        description="Share of test years with AUC above 0.5, decimal fraction"
+    )
+    mean_spread: float | None = Field(
+        description="Mean top-vs-bottom decile 1-year return spread, decimal fraction"
+    )
+    label_definition: str | None = Field(description="What the model predicts")
+    training_population: str | None = Field(description="Which rows the model trained on")
+    feature_set_version: str | None = Field(description="Feature definition version")
+    feature_count: int | None = Field(description="Number of input features")
     rows_train: int = Field(description="Labelled rows the model trained on")
     tickers_scored: int = Field(description="Companies the model produced a score for")
     positive_rate: float | None = Field(description="Share of training rows labelled positive")
@@ -121,7 +151,14 @@ def _report(state: GateState) -> MlModelReport | None:
         status=run.status,
         passed_gate=run.passed_gate,
         gate_auc=AUC_GATE,
+        gate=MlGate(**report["gate"]) if isinstance(report.get("gate"), dict) else None,
         mean_auc=float(run.mean_auc) if run.mean_auc is not None else None,
+        win_share=report.get("win_share"),
+        mean_spread=report.get("mean_spread"),
+        label_definition=report.get("label_definition"),
+        training_population=report.get("training_population"),
+        feature_set_version=report.get("feature_set_version"),
+        feature_count=report.get("feature_count"),
         rows_train=run.rows_train,
         tickers_scored=run.tickers_scored,
         positive_rate=report.get("positive_rate"),

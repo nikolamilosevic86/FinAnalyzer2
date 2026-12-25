@@ -1,420 +1,279 @@
-"""Feature builder tests (P3.1, design §6.1) — point-in-time discipline.
+"""Feature builder tests (features-v2, design §6.1): point-in-time, split-consistent panels.
 
-The classic silent bug in ML-for-finance pipelines is look-ahead: a
-feature row dated ``t`` that already contains information filed after
-``t``. These tests pin the discipline:
+A monthly training row dated ``t`` may only use what the market knew at ``t``:
 
-- statement-derived features are lagged by ``filed_at`` (a feature at
-  date t must not see data filed after t);
-- the original 8 paper features are present (market cap and price
-  log-transformed per §6.1 modernization);
-- sector-relative z-scores match a hand-computed reference;
-- Graham margin of safety is included as a feature (§6.1 extension);
-- the feature matrix is versioned (``feature_set_version``) so every
-  ``model_output`` row is reproducible.
+- a fact is visible only once its first 10-K was filed (``filed_on`` ≤ t), and stale
+  facts (fiscal year ended > 550 days before t) are dropped;
+- per-share values (price, EPS, book value per share) are on the share basis of ``t``
+  — a split that happened later must not change them (that would leak the future);
+- missing inputs stay ``None`` (NaN for the model), never 0;
+- the training population is point-in-time: S&P 500 members on the date only.
 """
 
 from __future__ import annotations
 
 import math
-from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from datetime import date
 
 import pytest
 from app.ml.features import (
-    EXTENSION_FEATURES,
+    FEATURE_COLUMNS,
     FEATURE_SET_VERSION,
     PAPER_FEATURES,
+    Fact,
     FeatureBuildError,
+    MonthlyBar,
+    SplitEvent,
+    TickerData,
     build_feature_matrix,
-    build_feature_row,
+    build_ticker_panel,
 )
-from app.scoring.pillars.graham import graham_intrinsic_value, margin_of_safety
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-# A company whose FY2024 statements were filed 2025-02-15 — any feature
-# dated before that must NOT see the FY2024 numbers.
-_FILED_AT = datetime(2025, 2, 15, 6, 0, tzinfo=UTC)
 
 
-def _statements(**overrides: Decimal) -> dict[str, dict[str, Decimal | None]]:
-    """Statement payload in the EDGAR-sync shape (current + prior)."""
-    base: dict[str, dict[str, Decimal | None]] = {
-        "NetIncomeLoss": {"current": Decimal("1000"), "prior": Decimal("800")},
-        "Assets": {"current": Decimal("20000"), "prior": Decimal("18000")},
-        "Revenues": {"current": Decimal("50000"), "prior": Decimal("45000")},
-        "GrossProfit": {"current": Decimal("15000"), "prior": Decimal("13000")},
-        "StockholdersEquity": {"current": Decimal("9000"), "prior": Decimal("8500")},
-        "EarningsPerShareDiluted": {"current": Decimal("5.0"), "prior": Decimal("4.0")},
-    }
-    for concept, value in overrides.items():
-        base[concept] = {"current": value, "prior": None}
-    return base
+def _bars(start_year: int, months: int, *, price: float = 100.0, growth: float = 0.01) -> list:
+    bars = []
+    for i in range(months):
+        year, month = start_year + i // 12, i % 12 + 1
+        value = price * (1 + growth) ** i
+        bars.append(
+            MonthlyBar(
+                month=date(year, month, 1), close=value, adj_close=value, high=value, dividend=0.0
+            )
+        )
+    return bars
 
 
-def _prices(
-    end: date, days: int, *, start_value: float = 100.0, daily: float = 0.001
-) -> list[tuple[date, Decimal]]:
-    """A deterministic price series ending at ``end``."""
-    series: list[tuple[date, Decimal]] = []
-    value = start_value
-    for i in range(days):
-        series.append((end - timedelta(days=days - 1 - i), Decimal(str(round(value, 6)))))
-        value *= 1 + daily
-    return series
+def _facts(year: int, *, filed: date, **values: float) -> list[Fact]:
+    end = date(year, 12, 31)
+    return [Fact(concept, end, value, filed) for concept, value in values.items()]
 
 
-def _snapshot(**overrides: Decimal) -> dict[str, Decimal]:
-    """A fundamentals snapshot payload (quote-level fields)."""
-    base: dict[str, Decimal] = {
-        "market_cap": Decimal("5_000_000_000"),
-        "book_value": Decimal("90_000_000"),
-        "dividend_yield": Decimal("0.015"),
-        "pe_ratio": Decimal("20.0"),
-        "pb_ratio": Decimal("2.5"),
-        "ps_ratio": Decimal("1.2"),
-        "shares_outstanding": Decimal("1_000_000_000"),
-    }
-    base.update(overrides)
-    return base
+_BASE = {
+    "revenue": 1_000.0,
+    "net_income": 100.0,
+    "equity": 500.0,
+    "assets": 2_000.0,
+    "ocf": 150.0,
+    "wavg_shares": 10.0,
+}
 
 
-def _sector_peers() -> list[dict[str, Decimal]]:
-    """A small sector cross-section with a known P/E median of 20."""
-    return [
-        _snapshot(pe_ratio=Decimal("10.0")),
-        _snapshot(pe_ratio=Decimal("20.0")),
-        _snapshot(pe_ratio=Decimal("30.0")),
-        _snapshot(pe_ratio=Decimal("40.0")),
-        _snapshot(pe_ratio=Decimal("20.0")),
+def _ticker(
+    *, facts: list[Fact], splits: list[SplitEvent] | None = None, added: date | None = None
+) -> TickerData:
+    return TickerData(
+        ticker="AAA",
+        bars=_bars(2018, 60, growth=0.0),
+        splits=splits or [],
+        facts=facts,
+        sp500_added=added,
+    )
+
+
+def _row(data: TickerData, month: date):
+    rows = build_ticker_panel(data, start=date(2019, 1, 1))
+    return next(r for r in rows if r.as_of.replace(day=1) == month)
+
+
+def test_feature_set_is_versioned_and_starts_with_the_paper_features() -> None:
+    assert FEATURE_SET_VERSION == "features-v2"
+    assert FEATURE_COLUMNS[: len(PAPER_FEATURES)] == PAPER_FEATURES
+    assert len(set(FEATURE_COLUMNS)) == len(FEATURE_COLUMNS)
+
+
+def test_a_fact_is_invisible_before_its_filing_date() -> None:
+    facts = _facts(2019, filed=date(2020, 1, 15), **_BASE) + _facts(
+        2020, filed=date(2021, 3, 10), **{**_BASE, "net_income": 300.0}
+    )
+    data = _ticker(facts=facts)
+
+    february = _row(data, date(2021, 2, 1)).features
+    march = _row(data, date(2021, 3, 1)).features
+
+    assert february["roa"] == pytest.approx(100.0 / 2_000.0)
+    assert march["roa"] == pytest.approx(300.0 / 2_000.0)
+
+
+def test_facts_older_than_the_staleness_window_are_dropped() -> None:
+    data = _ticker(facts=_facts(2018, filed=date(2019, 2, 1), **_BASE))
+
+    fresh = _row(data, date(2019, 6, 1)).features
+    stale = _row(data, date(2020, 8, 1)).features
+
+    assert fresh["roa"] is not None
+    assert stale["roa"] is None
+    assert stale["market_cap_log"] is None
+
+
+def test_per_share_values_use_the_share_basis_of_the_feature_date() -> None:
+    """A 4-for-1 split in 2022 must not change features dated in 2021."""
+    split = SplitEvent(date(2022, 6, 15), 4.0)
+    # Stored closes are split-adjusted to today's basis: 25 today = 100 before the split.
+    data = TickerData(
+        ticker="AAA",
+        bars=[MonthlyBar(b.month, 25.0, 25.0, 25.0, 0.0) for b in _bars(2018, 60, growth=0.0)],
+        splits=[split],
+        facts=_facts(2020, filed=date(2021, 2, 1), **_BASE),
+        sp500_added=None,
+    )
+
+    before = _row(data, date(2021, 6, 1)).features
+
+    assert before["price_log"] == pytest.approx(math.log(100.0))
+    assert before["eps"] == pytest.approx(100.0 / 10.0)
+    assert before["book_value_per_share"] == pytest.approx(500.0 / 10.0)
+    assert before["market_cap_log"] == pytest.approx(math.log(100.0 * 10.0))
+    assert before["pe_ratio"] == pytest.approx(1_000.0 / 100.0)
+
+
+def test_cover_shares_are_preferred_and_moved_to_the_feature_dates_basis() -> None:
+    facts = _facts(2020, filed=date(2021, 2, 1), **_BASE) + [
+        Fact("cover_shares", date(2021, 1, 20), 20.0, date(2021, 2, 1))
     ]
-
-
-# ---------------------------------------------------------------------------
-# Point-in-time discipline (the classic silent bug)
-# ---------------------------------------------------------------------------
-
-
-def test_features_point_in_time() -> None:
-    """A feature row at date t must not see statements filed after t.
-
-    EPS jumps from 4.0 (FY2023) to 5.0 (FY2024, filed 2025-02-15). A row
-    dated 2025-01-01 must use the FY2023 EPS; a row dated 2025-03-01 sees
-    the FY2024 EPS.
-    """
-    before = build_feature_row(
-        ticker="TEST",
-        as_of=date(2025, 1, 1),
-        price_history=_prices(date(2025, 1, 1), 400),
-        statements=_statements(),
-        statement_filed_at=_FILED_AT,
-        snapshot=_snapshot(),
-        sector_peers=_sector_peers(),
+    data = TickerData(
+        ticker="AAA",
+        bars=[MonthlyBar(b.month, 50.0, 50.0, 50.0, 0.0) for b in _bars(2018, 60, growth=0.0)],
+        splits=[SplitEvent(date(2021, 9, 1), 2.0)],
+        facts=facts,
+        sp500_added=None,
     )
-    after = build_feature_row(
-        ticker="TEST",
-        as_of=date(2025, 3, 1),
-        price_history=_prices(date(2025, 3, 1), 400),
-        statements=_statements(),
-        statement_filed_at=_FILED_AT,
-        snapshot=_snapshot(),
-        sector_peers=_sector_peers(),
+
+    before_split = _row(data, date(2021, 6, 1)).features
+    after_split = _row(data, date(2021, 12, 1)).features
+
+    # Before the split: 20 shares at 100 (= 50 on today's basis × 2).
+    assert before_split["market_cap_log"] == pytest.approx(math.log(2_000.0))
+    # After the split: 40 shares at 50 — the same company value.
+    assert after_split["market_cap_log"] == pytest.approx(math.log(2_000.0))
+
+
+def test_missing_inputs_stay_none_never_zero() -> None:
+    data = _ticker(facts=_facts(2020, filed=date(2021, 2, 1), **_BASE))
+
+    features = _row(data, date(2021, 6, 1)).features
+
+    assert features["gross_margin"] is None
+    assert features["altman_z"] is None
+    assert features["current_ratio"] is None
+    assert features["rev_growth"] is None  # no prior fiscal year
+
+
+def test_growth_compares_with_the_prior_fiscal_year() -> None:
+    facts = _facts(2019, filed=date(2020, 2, 1), **_BASE) + _facts(
+        2020, filed=date(2021, 2, 1), **{**_BASE, "revenue": 1_200.0, "wavg_shares": 11.0}
     )
-    assert before["eps_ttm"] == pytest.approx(4.0)
-    assert after["eps_ttm"] == pytest.approx(5.0)
+    features = _row(_ticker(facts=facts), date(2021, 6, 1)).features
+
+    assert features["rev_growth"] == pytest.approx(0.2)
+    assert features["share_issuance"] == pytest.approx(0.1)
+    assert features["roa_change"] == pytest.approx(0.0)
 
 
-def test_features_without_filed_at_use_period_end_lag() -> None:
-    """Statements without ``filed_at`` fall back to period_end + a lag.
+def test_gross_profit_falls_back_to_revenue_minus_cost_of_revenue() -> None:
+    facts = _facts(2020, filed=date(2021, 2, 1), **_BASE, cost_of_revenue=600.0)
+    features = _row(_ticker(facts=facts), date(2021, 6, 1)).features
 
-    The design's point-in-time rule needs *some* conservative filing
-    delay; without EDGAR metadata the builder assumes statements become
-    known 90 days after period_end (a documented conservative default).
-    """
-    period_end = date(2024, 12, 31)
-    conservative_known = period_end + timedelta(days=90)
-    before = build_feature_row(
-        ticker="TEST",
-        as_of=conservative_known - timedelta(days=1),
-        price_history=_prices(conservative_known - timedelta(days=1), 400),
-        statements=_statements(),
-        statement_period_end=period_end,
-        snapshot=_snapshot(),
-        sector_peers=_sector_peers(),
-    )
-    after = build_feature_row(
-        ticker="TEST",
-        as_of=conservative_known + timedelta(days=1),
-        price_history=_prices(conservative_known + timedelta(days=1), 400),
-        statements=_statements(),
-        statement_period_end=period_end,
-        snapshot=_snapshot(),
-        sector_peers=_sector_peers(),
-    )
-    assert before["eps_ttm"] == pytest.approx(4.0)
-    assert after["eps_ttm"] == pytest.approx(5.0)
+    assert features["gross_margin"] == pytest.approx(0.4)
+    assert features["gp_assets"] == pytest.approx(400.0 / 2_000.0)
 
 
-def test_features_missing_statements_yield_none_not_zero() -> None:
-    """No statements available → statement features are None, never 0.
+def test_price_features_skip_the_latest_month_for_momentum() -> None:
+    data = TickerData("AAA", _bars(2018, 60, growth=0.01), [], [], None)
+    rows = build_ticker_panel(data, start=date(2019, 1, 1))
+    row = next(r for r in rows if r.as_of.replace(day=1) == date(2021, 1, 1))
 
-    A zero would silently look like "no earnings" to the model; a missing
-    value is honest and handled by the model's NaN path.
-    """
-    row = build_feature_row(
-        ticker="TEST",
-        as_of=date(2025, 3, 1),
-        price_history=_prices(date(2025, 3, 1), 400),
-        statements=None,
-        snapshot=_snapshot(),
-        sector_peers=_sector_peers(),
-    )
-    assert row["eps_ttm"] is None
-    assert row["roe"] is None
+    assert row.features["mom_12_1"] == pytest.approx(1.01**11 - 1)
+    assert row.features["mom_1"] == pytest.approx(0.01)
+    assert row.features["vol_12"] == pytest.approx(0.0, abs=1e-12)
 
 
-# ---------------------------------------------------------------------------
-# The original 8 paper features (§6.1)
-# ---------------------------------------------------------------------------
-
-
-def test_original_8_features_present_and_log_transformed() -> None:
-    """All 8 paper features exist; market cap and price are log-transformed.
-
-    §6.1 modernization: raw level features (price, market cap, book value)
-    are non-stationary and sector-biased, so the two level features are
-    log-transformed while the paper's method remains identifiable.
-    """
-    assert set(PAPER_FEATURES) == {
-        "market_cap_log",
-        "book_value",
-        "dividend_yield",
-        "eps_ttm",
-        "pe_ratio",
-        "pb_ratio",
-        "ps_ratio",
-        "price_log",
-    }
-    row = build_feature_row(
-        ticker="TEST",
-        as_of=date(2025, 3, 1),
-        price_history=_prices(date(2025, 3, 1), 400),
-        statements=_statements(),
-        statement_filed_at=_FILED_AT,
-        snapshot=_snapshot(),
-        sector_peers=_sector_peers(),
-    )
-    assert row["market_cap_log"] == pytest.approx(math.log(5_000_000_000))
-    assert row["price_log"] == pytest.approx(math.log(float(_prices(date(2025, 3, 1), 400)[-1][1])))
-    assert row["book_value"] == pytest.approx(90_000_000)
-    assert row["dividend_yield"] == pytest.approx(0.015)
-    assert row["pe_ratio"] == pytest.approx(20.0)
-
-
-def test_extension_features_declared() -> None:
-    """The extension set covers §6.1's documented groups."""
-    for feature in (
-        "pe_z",
-        "pb_z",
-        "ps_z",
-        "ev_ebitda_z",
-        "peg_z",
-        "graham_mos",
-        "roe",
-        "roa",
-        "gross_margin",
-        "fcf_margin",
-        "revenue_growth",
-        "eps_growth",
-        "momentum_6m",
-        "momentum_12m",
-        "dist_from_52w_high",
-        "vol_1y",
-        "altman_z",
-    ):
-        assert feature in EXTENSION_FEATURES, f"missing extension feature {feature}"
-
-
-# ---------------------------------------------------------------------------
-# Sector-relative z-scores
-# ---------------------------------------------------------------------------
-
-
-def test_sector_relative_zscores_match_reference() -> None:
-    """P/E z-score vs the sector cross-section matches the hand value.
-
-    Cross-section [10, 20, 30, 40, 20]: mean 24, population sd
-    sqrt((196+16+36+256+16)/5) = sqrt(104) ≈ 10.198. Target 20 →
-    z = (20 − 24)/10.198 ≈ −0.3922.
-    """
-    row = build_feature_row(
-        ticker="TEST",
-        as_of=date(2025, 3, 1),
-        price_history=_prices(date(2025, 3, 1), 400),
-        statements=_statements(),
-        statement_filed_at=_FILED_AT,
-        snapshot=_snapshot(),
-        sector_peers=_sector_peers(),
-    )
-    expected = (20.0 - 24.0) / math.sqrt(104.0)
-    assert row["pe_z"] == pytest.approx(expected, rel=1e-6)
-
-
-def test_zscore_missing_cross_section_is_none() -> None:
-    """No peers → the z-score is None, not 0 (no fabricated signal)."""
-    row = build_feature_row(
-        ticker="TEST",
-        as_of=date(2025, 3, 1),
-        price_history=_prices(date(2025, 3, 1), 400),
-        statements=_statements(),
-        statement_filed_at=_FILED_AT,
-        snapshot=_snapshot(),
-        sector_peers=[],
-    )
-    assert row["pe_z"] is None
-
-
-# ---------------------------------------------------------------------------
-# Graham MoS as a feature (§6.1 extension)
-# ---------------------------------------------------------------------------
-
-
-def test_graham_mos_included_as_feature() -> None:
-    """The Graham margin of safety lands in the feature row.
-
-    V = 5.0 × (8.5 + 2·10) × 4.4 / 4.4 = 142.5; price 100 →
-    MoS = (142.5 − 100)/142.5 ≈ 0.2982.
-    """
-    price = float(_prices(date(2025, 3, 1), 400)[-1][1])
-    row = build_feature_row(
-        ticker="TEST",
-        as_of=date(2025, 3, 1),
-        price_history=_prices(date(2025, 3, 1), 400),
-        statements=_statements(),
-        statement_filed_at=_FILED_AT,
-        snapshot=_snapshot(),
-        sector_peers=_sector_peers(),
-        graham_growth_g=10.0,
-        graham_bond_yield_y=4.4,
-    )
-    v = graham_intrinsic_value(eps=5.0, growth_g=10.0, bond_yield_y=4.4)
-    expected = margin_of_safety(intrinsic_v=v, price=price)
-    assert row["graham_mos"] == pytest.approx(expected, rel=1e-6)
-
-
-def test_graham_mos_none_when_price_missing() -> None:
-    """No price history → MoS is None (no fabricated anchor)."""
-    row = build_feature_row(
-        ticker="TEST",
-        as_of=date(2025, 3, 1),
-        price_history=[],
-        statements=_statements(),
-        statement_filed_at=_FILED_AT,
-        snapshot=_snapshot(),
-        sector_peers=_sector_peers(),
-        graham_growth_g=10.0,
-        graham_bond_yield_y=4.4,
-    )
-    assert row["graham_mos"] is None
-
-
-# ---------------------------------------------------------------------------
-# Momentum / risk features from price history
-# ---------------------------------------------------------------------------
-
-
-def test_momentum_and_risk_features_computed() -> None:
-    """6m/12m momentum, 52w-high distance, and 1y vol come from prices."""
-    history = _prices(date(2025, 3, 1), 400, daily=0.001)
-    row = build_feature_row(
-        ticker="TEST",
-        as_of=date(2025, 3, 1),
-        price_history=history,
-        statements=_statements(),
-        statement_filed_at=_FILED_AT,
-        snapshot=_snapshot(),
-        sector_peers=_sector_peers(),
-    )
-    assert row["momentum_6m"] is not None and row["momentum_6m"] > 0
-    assert row["momentum_12m"] is not None and row["momentum_12m"] > row["momentum_6m"]
-    assert row["dist_from_52w_high"] == pytest.approx(0.0, abs=1e-9)  # at the high
-    assert row["vol_1y"] is not None and row["vol_1y"] > 0
-
-
-def test_short_price_history_degrades_to_none() -> None:
-    """A 30-day history cannot produce 12m momentum — None, not garbage."""
-    row = build_feature_row(
-        ticker="TEST",
-        as_of=date(2025, 3, 1),
-        price_history=_prices(date(2025, 3, 1), 30),
-        statements=_statements(),
-        statement_filed_at=_FILED_AT,
-        snapshot=_snapshot(),
-        sector_peers=_sector_peers(),
-    )
-    assert row["momentum_12m"] is None
-    assert row["momentum_6m"] is None
-
-
-# ---------------------------------------------------------------------------
-# Versioned matrix
-# ---------------------------------------------------------------------------
-
-
-def test_feature_matrix_versioned() -> None:
-    """The matrix carries its ``feature_set_version`` and column order."""
-    rows = [
-        build_feature_row(
-            ticker="AAA",
-            as_of=date(2025, 3, 1),
-            price_history=_prices(date(2025, 3, 1), 400),
-            statements=_statements(),
-            statement_filed_at=_FILED_AT,
-            snapshot=_snapshot(),
-            sector_peers=_sector_peers(),
-        ),
-        build_feature_row(
-            ticker="BBB",
-            as_of=date(2025, 3, 1),
-            price_history=_prices(date(2025, 3, 1), 400, start_value=50.0),
-            statements=_statements(),
-            statement_filed_at=_FILED_AT,
-            snapshot=_snapshot(),
-            sector_peers=_sector_peers(),
-        ),
+def test_dividend_yield_is_the_trailing_year_of_cash_over_price() -> None:
+    bars = [
+        MonthlyBar(b.month, 100.0, 100.0, 100.0, 1.0 if b.month.month in (3, 9) else 0.0)
+        for b in _bars(2018, 60, growth=0.0)
     ]
+    features = _row(TickerData("AAA", bars, [], [], None), date(2021, 6, 1)).features
+
+    assert features["dividend_yield"] == pytest.approx(0.02)
+
+
+def test_forward_return_is_twelve_months_of_adjusted_close() -> None:
+    rows = build_ticker_panel(
+        TickerData("AAA", _bars(2018, 60, growth=0.01), [], [], None), start=date(2019, 1, 1)
+    )
+    first = rows[0]
+
+    assert first.forward_return == pytest.approx(1.01**12 - 1)
+    assert rows[-1].forward_return is None  # the next 12 months have not happened yet
+
+
+def test_a_missing_month_twelve_months_ahead_leaves_no_forward_return() -> None:
+    bars = _bars(2018, 60, growth=0.01)
+    start_month = bars[25].month
+    del bars[37]
+    rows = build_ticker_panel(TickerData("AAA", bars, [], [], None), start=date(2019, 1, 1))
+    row = next(r for r in rows if r.as_of.replace(day=1) == start_month)
+
+    assert row.forward_return is None
+
+
+def test_the_feature_date_is_capped_at_today_for_the_running_month() -> None:
+    rows = build_ticker_panel(
+        TickerData("AAA", _bars(2018, 60), [], [], None),
+        start=date(2022, 12, 1),
+        today=date(2022, 12, 20),
+    )
+
+    assert rows[-1].as_of == date(2022, 12, 20)
+
+
+def test_training_population_is_sp500_membership_at_the_date() -> None:
+    data = _ticker(facts=_facts(2020, filed=date(2021, 2, 1), **_BASE), added=date(2021, 5, 10))
+
+    assert not _row(data, date(2021, 4, 1)).in_training_population
+    assert _row(data, date(2021, 5, 1)).in_training_population  # member on 31 May
+    assert _row(data, date(2021, 6, 1)).in_training_population
+    assert not _row(_ticker(facts=[]), date(2021, 6, 1)).in_training_population
+
+
+def test_rows_start_once_a_year_of_price_history_exists() -> None:
+    rows = build_ticker_panel(
+        TickerData("AAA", _bars(2018, 60), [], [], None), start=date(2000, 1, 1)
+    )
+
+    assert rows[0].as_of == date(2019, 1, 31)
+
+
+def test_matrix_keeps_none_for_missing_values() -> None:
+    rows = build_ticker_panel(
+        _ticker(facts=_facts(2020, filed=date(2021, 2, 1), **_BASE)), start=date(2021, 6, 1)
+    )
     matrix = build_feature_matrix(rows)
+
     assert matrix.feature_set_version == FEATURE_SET_VERSION
-    assert matrix.tickers == ["AAA", "BBB"]
-    # Column order is stable: paper features first, then extensions.
-    assert matrix.columns[: len(PAPER_FEATURES)] == list(PAPER_FEATURES)
-    assert matrix.columns[len(PAPER_FEATURES) :] == list(EXTENSION_FEATURES)
-    assert len(matrix.values) == 2
-    assert all(len(row) == len(matrix.columns) for row in matrix.values)
+    assert matrix.columns == list(FEATURE_COLUMNS)
+    assert matrix.as_of_dates[0] == date(2021, 6, 30)
+    assert None in matrix.values[0]
 
 
-def test_feature_matrix_reproducible_from_same_inputs() -> None:
-    """Same inputs → byte-identical matrix (reproducibility contract)."""
-    kwargs = {
-        "as_of": date(2025, 3, 1),
-        "price_history": _prices(date(2025, 3, 1), 400),
-        "statements": _statements(),
-        "statement_filed_at": _FILED_AT,
-        "snapshot": _snapshot(),
-        "sector_peers": _sector_peers(),
-        "graham_growth_g": 10.0,
-        "graham_bond_yield_y": 4.4,
-    }
-    first = build_feature_matrix([build_feature_row(ticker="AAA", **kwargs)])
-    second = build_feature_matrix([build_feature_row(ticker="AAA", **kwargs)])
-    assert first.values == second.values
-    assert first.columns == second.columns
-
-
-def test_empty_rows_raise_typed_error() -> None:
-    """An empty row list is a caller bug — typed error, not silent matrix."""
+def test_matrix_from_zero_rows_is_an_error() -> None:
     with pytest.raises(FeatureBuildError):
         build_feature_matrix([])
+
+
+def test_a_split_between_two_filings_is_not_share_issuance() -> None:
+    """FY2019 1,000 shares, a 4:1 split, FY2020 4,000 shares: no new shares were issued."""
+    facts = _facts(2019, filed=date(2020, 2, 1), **{**_BASE, "wavg_shares": 1_000.0}) + _facts(
+        2020, filed=date(2021, 2, 1), **{**_BASE, "wavg_shares": 4_000.0}
+    )
+    data = TickerData(
+        ticker="AAA",
+        bars=_bars(2018, 60, growth=0.0),
+        splits=[SplitEvent(date(2020, 8, 31), 4.0)],
+        facts=facts,
+        sp500_added=None,
+    )
+
+    features = _row(data, date(2021, 3, 1)).features
+
+    assert features["share_issuance"] == pytest.approx(0.0)

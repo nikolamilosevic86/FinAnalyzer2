@@ -94,7 +94,13 @@ All jobs are idempotent (upsert-based) and safe to re-run. Full job descriptions
 
 ### ML model (dashboard "Initialize ML model")
 
-The ML panel under the refresh controls runs `POST /api/v1/ml/initialize`: it fetches only what the model trains on (10-year prices, statements, valuation ratios), trains a Random Forest with walk-forward validation, stores the report and publishes a ranking. The panel shows the mean out-of-sample AUC against the 0.65 gate, per-year AUC and the most influential features. The user decides: **use it** (default on), **skip it** (the ML pillar shows N/A), or — only when the model is below the gate — **use it anyway**. A nightly `ml_scoring` job (02:00) retrains with the same rules. Runs are mutually exclusive with the full refresh. Migration `f9c3e1a7b2d5` adds `ml_training_run` and `app_setting`.
+The ML panel under the refresh controls runs `POST /api/v1/ml/initialize`. The run:
+
+- fetches what the model trains on: prices, statements, valuation ratios, and the **ML training history** (monthly prices since listing, split events and first-reported SEC facts for every ticker; about 3 minutes for the core universe);
+- trains a Random Forest on monthly point-in-time snapshots with walk-forward validation and a 12-month embargo;
+- stores the report and publishes a ranking.
+
+The panel shows the three quality-gate checks (mean AUC ≥ 0.53, better than a coin flip in ≥ 70% of test years, top-vs-bottom decile spread > 0), the per-year AUC and spread, and the most influential features. The user decides: **use it** (default on), **skip it** (the ML pillar shows N/A), or — only when the model is below the gate — **use it anyway**. A nightly `ml_scoring` job (02:00) retrains from the stored history with the same rules. **Refresh all data** only downloads history for tickers whose history is missing or older than last month. Runs are mutually exclusive with the full refresh. Migration `f9c3e1a7b2d5` adds `ml_training_run` and `app_setting`. Migration `b7e2c9d4a1f3` adds `ml_price_monthly`, `split_event`, `ml_fundamental` and `company.sp500_added`. After upgrading, run **Initialize ML model** once. It re-reads the S&P 500 list (for the entry dates), downloads the history and replaces the old year-end model (features-v1). See [ML pipeline](ml-pipeline.md) for the method.
 
 ### Analysis universe (core vs full)
 

@@ -63,26 +63,22 @@ def label_for_probability(probability: float) -> str:
     return "AVOID"
 
 
-def _shap_top5(
-    model: Any,
-    x: np.ndarray,
-    feature_names: list[str],
-) -> list[dict[str, Any]]:
+def _positive_class_shap(model: Any, x: np.ndarray) -> np.ndarray:
+    """SHAP values of the positive class for every row (one explainer for the batch)."""
+    shap_values = shap.TreeExplainer(model).shap_values(x, check_additivity=False)
+    # Binary RF: (n_samples, n_features, n_classes) in newer shap, a list of two
+    # (n, f) arrays in older versions.
+    if isinstance(shap_values, list):
+        return np.asarray(shap_values[1])
+    return shap_values[:, :, 1] if shap_values.ndim == 3 else np.asarray(shap_values)
+
+
+def _shap_top5(row: np.ndarray, feature_names: list[str]) -> list[dict[str, Any]]:
     """Top-N SHAP contributions for one row, by magnitude, descending.
 
-    TreeExplainer with the model's positive-class output; contributions
-    are keyed by feature name (never bare indices — the explainability
+    Contributions are keyed by feature name (never bare indices — the explainability
     contract).
     """
-    explainer = shap.TreeExplainer(model)
-    shap_values = explainer.shap_values(x)
-    # Binary RF: shap_values is (n_samples, n_features, n_classes) in
-    # newer shap, or a list of two (n, f) arrays in older versions.
-    if isinstance(shap_values, list):
-        positive = shap_values[1]
-    else:
-        positive = shap_values[:, :, 1] if shap_values.ndim == 3 else shap_values
-    row = np.asarray(positive[0]).ravel()
     order = np.argsort(-np.abs(row))[:_SHAP_TOP_N]
     return [
         {"feature": feature_names[int(index)], "contribution": float(row[int(index)])}
@@ -124,14 +120,14 @@ def predict_batch(
         [[np.nan if value is None else value for value in row] for row in matrix.values],
         dtype=np.float64,
     )
-    x = np.nan_to_num(x, nan=0.0)
 
     proba = model.predict_proba(x)
     probabilities = proba[:, 1] if proba.shape[1] > 1 else proba[:, 0]
 
     outputs: list[PredictionOutput] = []
+    contributions = _positive_class_shap(model, x)
     for position, ticker in enumerate(matrix.tickers):
-        shap_top5 = _shap_top5(model, x[position : position + 1], list(matrix.columns))
+        shap_top5 = _shap_top5(np.asarray(contributions[position]).ravel(), list(matrix.columns))
         probability = float(probabilities[position])
         outputs.append(
             PredictionOutput(

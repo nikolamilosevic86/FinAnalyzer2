@@ -264,3 +264,11 @@ def test_nasdaq100_source_raises_when_no_page_is_usable() -> None:
 
     with pytest.raises(ProviderError):
         asyncio.run(source.get_constituents())
+
+
+def test_parse_sp500_reads_the_date_added_column() -> None:
+    """The index-entry date feeds point-in-time membership for ML training."""
+    rows = {row["ticker"]: row for row in _parse_sp500(_SP500_HTML)}
+
+    assert rows["AAPL"]["added"] == "1982-11-30"
+    assert rows["BRK-B"]["added"] == "2010-02-16"

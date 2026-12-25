@@ -19,6 +19,11 @@
 - **Effective number of bets** — 1/HHI of risk contributions; how many independent risk sources the portfolio really has.
 - **Risk contribution (marginal)** — how much of total portfolio volatility each position causes (weight × covariance with the rest); reveals hidden concentration.
 - **Max drawdown** — largest peak-to-trough decline over a window; the loss an investor would have felt buying the top and selling the bottom.
+- **Within-month AUC** — the ML model's ranking quality measured among stocks on the same date, then averaged over months. 0.5 is a coin flip and 1.0 is perfect. Honest one-year stock models usually land around 0.52–0.57.
+- **Embargo (12-month)** — the gap between the newest training row and the test year, so that training labels (which look 12 months ahead) never overlap the test period.
+- **Point-in-time** — using only information that was public at the date in question: filings already published, prices up to that day, index membership on that day.
+- **Survivorship bias** — the optimistic distortion from studying only companies that are still around (or still in an index) today.
+- **Decile spread (top-minus-bottom)** — the average 1-year return of the model's top 10% of stocks minus its bottom 10%.
 
 ## 2. References
 

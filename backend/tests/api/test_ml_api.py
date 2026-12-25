@@ -29,7 +29,13 @@ def gated(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     yield
 
 
-def _report_run(status: str = "ok", *, passed: bool = True, auc: float = 0.71) -> MlTrainingRun:
+def _report_run(
+    status: str = "ok",
+    *,
+    passed: bool = True,
+    auc: float = 0.71,
+    extra: dict[str, object] | None = None,
+) -> MlTrainingRun:
     return MlTrainingRun(
         trained_at=datetime(2026, 12, 25, 12, 0, tzinfo=UTC),
         as_of=date(2026, 12, 25),
@@ -40,7 +46,7 @@ def _report_run(status: str = "ok", *, passed: bool = True, auc: float = 0.71) -
         mean_auc=auc,
         rows_train=1200,
         tickers_scored=500,
-        reason=None if passed else "model did not pass the AUC gate (auc=0.540, gate=0.65)",
+        reason=None if passed else "model did not pass the quality gate (mean AUC 0.510 vs ≥ 0.53)",
         report_json={
             "positive_rate": 0.42,
             "folds": [
@@ -66,6 +72,7 @@ def _report_run(status: str = "ok", *, passed: bool = True, auc: float = 0.71) -
                 },
             ],
             "feature_importance": [{"feature": "pe_ratio", "importance": 0.2}],
+            **(extra or {}),
         },
     )
 
@@ -91,7 +98,7 @@ async def test_status_reports_the_latest_model_and_its_validation(
 
     model = body["model"]
     assert model["status"] == "ok" and model["passed_gate"] is True
-    assert model["gate_auc"] == 0.65
+    assert model["gate_auc"] == 0.53
     assert model["mean_auc"] == pytest.approx(0.71)
     assert model["rows_train"] == 1200 and model["tickers_scored"] == 500
     assert model["positive_rate"] == pytest.approx(0.42)
@@ -160,3 +167,50 @@ def test_full_refresh_is_refused_while_the_model_initialises(
     assert client.post("/api/v1/ml/initialize").status_code == 202
 
     assert client.post("/api/v1/pipeline/start").status_code == 409
+
+
+async def test_status_reports_the_v2_gate_criteria_and_training_description(
+    client: TestClient, db_session: AsyncSession, gated: None
+) -> None:
+    gate = {"min_mean_auc": 0.53, "min_win_share": 0.7, "min_mean_spread": 0.0}
+    db_session.add(
+        _report_run(
+            extra={
+                "gate": gate,
+                "win_share": 0.75,
+                "mean_spread": 0.04,
+                "label_definition": "1-year total return ≥ 10%",
+                "training_population": "S&P 500 members at each month-end (point-in-time)",
+                "feature_set_version": "features-v2",
+                "feature_count": 34,
+            }
+        )
+    )
+    await db_session.commit()
+
+    model = client.get("/api/v1/ml").json()["model"]
+
+    assert model["gate"] == gate
+    assert model["win_share"] == pytest.approx(0.75)
+    assert model["mean_spread"] == pytest.approx(0.04)
+    assert model["label_definition"] == "1-year total return ≥ 10%"
+    assert model["training_population"].startswith("S&P 500 members")
+    assert model["feature_set_version"] == "features-v2"
+    assert model["feature_count"] == 34
+    # Older stored reports lack the new fold fields: they read as null/0, not errors.
+    assert model["folds"][0]["top_bottom_spread"] is None
+    assert model["folds"][0]["months"] == 0
+
+
+async def test_an_old_report_without_v2_fields_still_loads(
+    client: TestClient, db_session: AsyncSession, gated: None
+) -> None:
+    db_session.add(_report_run())
+    await db_session.commit()
+
+    model = client.get("/api/v1/ml").json()["model"]
+
+    assert model["gate"] is None  # not recorded by the old model version
+    assert model["win_share"] is None
+    assert model["mean_spread"] is None
+    assert model["label_definition"] is None

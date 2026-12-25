@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -338,3 +339,81 @@ async def test_prices_default_to_one_year_and_accept_a_longer_period() -> None:
 async def test_prices_reject_an_unsupported_period() -> None:
     with pytest.raises(ProviderError):
         await _provider(_respond(_chart())).get_prices("NVDA", period="1; drop table")
+
+
+def _monthly_chart() -> dict[str, Any]:
+    """Monthly ``range=max`` chart shape with dividend and split events (UTC month starts)."""
+    stamps = [1_577_836_800, 1_580_515_200, 1_583_020_800, 1_583_020_800 + 86_400 * 10]
+    return {
+        "chart": {
+            "result": [
+                {
+                    "meta": {"exchangeTimezoneName": "UTC", "dataGranularity": "1mo"},
+                    "timestamp": stamps,
+                    "indicators": {
+                        "quote": [
+                            {
+                                "open": [10.0, 11.0, 12.0, 12.5],
+                                "high": [11.0, 12.5, 13.0, 13.0],
+                                "low": [9.0, 10.0, 11.0, 12.0],
+                                "close": [10.5, 12.0, None, 12.8],
+                                "volume": [100, 100, 100, 50],
+                            }
+                        ],
+                        "adjclose": [{"adjclose": [9.5, 11.0, None, 12.8]}],
+                    },
+                    "events": {
+                        "dividends": {"1": {"amount": 0.25, "date": 1_580_601_600}},
+                        "splits": {
+                            "2": {"date": 1_581_000_000, "numerator": 4.0, "denominator": 1.0}
+                        },
+                    },
+                }
+            ],
+            "error": None,
+        }
+    }
+
+
+async def test_monthly_history_returns_month_bars_dividends_and_splits() -> None:
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(dict(request.url.params))
+        return httpx.Response(200, json=_monthly_chart())
+
+    history = await _provider(handler).get_monthly_history("aapl")
+
+    # range=max silently downgrades long histories to 3mo/1wk bars; explicit bounds do not.
+    assert seen["interval"] == "1mo"
+    assert seen["events"] == "div,split"
+    assert "range" not in seen
+    assert seen["period1"] == "631152000"  # 1990-01-01
+    assert int(seen["period2"]) > 1_700_000_000
+    assert [bar["month"].isoformat() for bar in history["bars"]] == [
+        "2020-01-01",
+        "2020-02-01",
+        "2020-03-01",
+    ]
+    february = history["bars"][1]
+    assert february["close"] == 12.0
+    assert february["adj_close"] == 11.0
+    assert february["dividend"] == 0.25
+    # The intra-month duplicate of the latest bar wins over the null month start.
+    assert history["bars"][2]["close"] == 12.8
+    assert history["splits"] == [{"date": date(2020, 2, 6), "ratio": 4.0}]
+
+
+async def test_monthly_history_rejects_a_malformed_split_event() -> None:
+    payload = _monthly_chart()
+    payload["chart"]["result"][0]["events"]["splits"]["2"]["denominator"] = 0
+    with pytest.raises(ProviderError):
+        await _provider(_respond(payload)).get_monthly_history("AAPL")
+
+
+async def test_monthly_history_rejects_downgraded_granularity() -> None:
+    """Quarterly bars keyed by month would silently skew every monthly feature."""
+    payload = _monthly_chart()
+    payload["chart"]["result"][0]["meta"]["dataGranularity"] = "3mo"
+    with pytest.raises(ProviderError):
+        await _provider(_respond(payload)).get_monthly_history("AAPL")

@@ -71,6 +71,10 @@ describe("HelpPage", () => {
     expect(screen.getByText(HELP.pipelineProgressive)).toBeInTheDocument();
     expect(screen.getByText(HELP.priceChange)).toBeInTheDocument();
     expect(screen.getAllByText(/Refresh all data/).length).toBeGreaterThan(0);
+    // The ML model section explains every quality-gate check.
+    expect(screen.getByText(HELP.mlQualityGate)).toBeInTheDocument();
+    expect(screen.getByText(HELP.mlWinShare)).toBeInTheDocument();
+    expect(screen.getByText(HELP.mlSpread)).toBeInTheDocument();
     // The company-page guide covers the financial statements section.
     expect(screen.getByText(HELP.financials)).toBeInTheDocument();
     // The not-advice caveat appears in the docs too.

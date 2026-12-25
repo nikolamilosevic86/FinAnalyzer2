@@ -10,6 +10,7 @@ come from the ``companyfacts`` API, aggregated into annual rows per
 from __future__ import annotations
 
 import asyncio
+import math
 from datetime import date
 from typing import Any
 
@@ -99,6 +100,52 @@ _ANNUAL_SPAN_MAX_DAYS = 380
 # Fiscal years returned per ticker (F-Score needs two; history for trends).
 _MAX_FISCAL_YEARS = 5
 _PERIOD_YEAR_CHARS = 4
+
+
+# ML point-in-time facts (features-v2): field → us-gaap concepts in priority order.
+# Flow concepts must span one fiscal year; balance-sheet concepts are instants.
+ML_FLOW_CONCEPTS: dict[str, tuple[str, ...]] = {
+    "revenue": (
+        "Revenues",
+        "RevenueFromContractWithCustomerExcludingAssessedTax",
+        "RevenueFromContractWithCustomerIncludingAssessedTax",
+        "SalesRevenueNet",
+        "SalesRevenueGoodsNet",
+        "RevenuesNetOfInterestExpense",
+    ),
+    "net_income": (
+        "NetIncomeLoss",
+        "ProfitLoss",
+        "NetIncomeLossAvailableToCommonStockholdersBasic",
+    ),
+    "gross_profit": ("GrossProfit",),
+    "cost_of_revenue": ("CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold"),
+    "rnd": ("ResearchAndDevelopmentExpense",),
+    "operating_income": ("OperatingIncomeLoss",),
+    "ocf": (
+        "NetCashProvidedByUsedInOperatingActivities",
+        "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+    ),
+    "capex": ("PaymentsToAcquirePropertyPlantAndEquipment",),
+    "wavg_shares": (
+        "WeightedAverageNumberOfDilutedSharesOutstanding",
+        "WeightedAverageNumberOfSharesOutstandingBasic",
+    ),
+}
+ML_INSTANT_CONCEPTS: dict[str, tuple[str, ...]] = {
+    "assets": ("Assets",),
+    "liabilities": ("Liabilities",),
+    "equity": (
+        "StockholdersEquity",
+        "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+    ),
+    "assets_current": ("AssetsCurrent",),
+    "liabilities_current": ("LiabilitiesCurrent",),
+    "retained_earnings": ("RetainedEarningsAccumulatedDeficit",),
+    "lt_debt": ("LongTermDebtNoncurrent", "LongTermDebt"),
+    "cash": ("CashAndCashEquivalentsAtCarryingValue",),
+}
+ML_COVER_SHARES = "cover_shares"
 
 
 class EdgarProvider(DataProvider):
@@ -238,6 +285,33 @@ class EdgarProvider(DataProvider):
         # Aggregation walks every XBRL observation (MBs of JSON): keep it off the loop.
         dei = payload.get("facts", {}).get("dei", {}) if isinstance(payload, dict) else {}
         return await asyncio.to_thread(_aggregate_statements, ticker, facts, dei)
+
+    async def get_first_reported_facts(self, ticker: str) -> list[dict[str, Any]]:
+        """Return every annual fact as first reported, with its original filing date.
+
+        The point-in-time input of the ML model: for each (field, fiscal period end)
+        the value from the *earliest* 10-K that carried it (later restatements are
+        ignored — the market could not know them yet), across the whole filing
+        history. Fields are the short names of :data:`ML_FLOW_CONCEPTS` and
+        :data:`ML_INSTANT_CONCEPTS`, plus ``cover_shares`` (dei cover-page share
+        count, dated on the count date).
+
+        Args:
+            ticker: US ticker as listed in the EDGAR ticker file.
+
+        Returns:
+            Rows ``{"concept", "period_end": date, "value": float, "filed_on": date}``.
+
+        Raises:
+            NoDataError: Unknown ticker or no facts.
+            ProviderError: EDGAR is unreachable or returns an error.
+        """
+        cik = await self._cik_for(ticker)
+        payload = await self._get_json(f"{_DATA_BASE_URL}/api/xbrl/companyfacts/CIK{cik}.json")
+        facts = payload.get("facts", {}) if isinstance(payload, dict) else {}
+        if not isinstance(facts, dict) or not facts:
+            raise NoDataError(f"edgar: no facts for {ticker}")
+        return await asyncio.to_thread(first_reported_facts, facts)
 
     async def _cik_for(self, ticker: str) -> str:
         """Resolve a ticker to its zero-padded CIK via the cached ticker file.
@@ -406,3 +480,70 @@ def _statement_row(
         "fy": newest.get("fy"),
         "fp": newest.get("fp"),
     }
+
+
+def _observations(concept_data: Any) -> list[dict[str, Any]]:
+    """Every observation of one concept across its unit keys (untrusted shapes skipped)."""
+    if not isinstance(concept_data, dict) or not isinstance(concept_data.get("units"), dict):
+        return []
+    return [
+        obs
+        for unit_observations in concept_data["units"].values()
+        if isinstance(unit_observations, list)
+        for obs in unit_observations
+        if isinstance(obs, dict)
+    ]
+
+
+def _first_reported(
+    observations: list[tuple[int, dict[str, Any]]],
+) -> dict[date, tuple[int, date, float]]:
+    """Period end → (concept priority, filed, value): canonical concept first, then earliest."""
+    best: dict[date, tuple[int, date, float]] = {}
+    for priority, obs in observations:
+        try:
+            end = date.fromisoformat(str(obs["end"]))
+            filed = date.fromisoformat(str(obs["filed"]))
+        except (KeyError, ValueError):
+            continue
+        candidate = (priority, filed, float(obs["val"]))
+        current = best.get(end)
+        if current is None or candidate[:2] < current[:2]:
+            best[end] = candidate
+    return best
+
+
+def first_reported_facts(facts: dict[str, Any]) -> list[dict[str, Any]]:
+    """Pure CPU part of :meth:`EdgarProvider.get_first_reported_facts`.
+
+    Args:
+        facts: The ``facts`` object of a companyfacts payload (``us-gaap``, ``dei``).
+
+    Returns:
+        First-reported annual facts (see the provider method for the row shape).
+    """
+    raw_gaap, raw_dei = facts.get("us-gaap"), facts.get("dei")
+    gaap: dict[str, Any] = raw_gaap if isinstance(raw_gaap, dict) else {}
+    dei: dict[str, Any] = raw_dei if isinstance(raw_dei, dict) else {}
+    rows: list[dict[str, Any]] = []
+    for field, concepts in {**ML_FLOW_CONCEPTS, **ML_INSTANT_CONCEPTS}.items():
+        candidates = [
+            (priority, obs)
+            for priority, name in enumerate(concepts)
+            for obs in _observations(gaap.get(name))
+            if _is_annual_observation(obs) and (field not in ML_FLOW_CONCEPTS or "start" in obs)
+        ]
+        for end, (_, filed, value) in _first_reported(candidates).items():
+            rows.append({"concept": field, "period_end": end, "value": value, "filed_on": filed})
+    cover = [
+        (0, obs)
+        for obs in _observations(dei.get(_COVER_SHARES_CONCEPT))
+        if isinstance(obs.get("val"), int | float)
+        and not isinstance(obs.get("val"), bool)
+        and obs["val"] > 0
+    ]
+    for end, (_, filed, value) in _first_reported(cover).items():
+        rows.append(
+            {"concept": ML_COVER_SHARES, "period_end": end, "value": value, "filed_on": filed}
+        )
+    return [row for row in rows if math.isfinite(row["value"])]

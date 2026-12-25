@@ -20,6 +20,34 @@ export interface MlFold {
   recall: number | null;
   n_train: number;
   n_test: number;
+  /**
+   * Mean 1-year return of the model's top-10% picks minus its bottom-10%
+   * picks in that year (decimal fraction, can be negative). Absent or null
+   * in reports stored before the v2 model.
+   */
+  top_bottom_spread?: number | null;
+  /** Number of monthly snapshots tested in that year (absent before v2). */
+  months?: number;
+}
+
+/** The three quality-gate criteria the model must all meet to be used. */
+export interface MlGate {
+  /** Minimum mean within-month AUC (e.g. 0.53). */
+  min_mean_auc: number;
+  /** Minimum share of test years with AUC above 0.5 (decimal fraction). */
+  min_win_share: number;
+  /** Minimum mean top-vs-bottom 10% return spread (decimal fraction). */
+  min_mean_spread: number;
+}
+
+/**
+ * Gate criteria with unknown thresholds as null — what the UI shows for a
+ * report stored before the v2 model, which only recorded `gate_auc`.
+ */
+export interface MlGateCriteria {
+  min_mean_auc: number;
+  min_win_share: number | null;
+  min_mean_spread: number | null;
 }
 
 /** One feature's share of the model's decisions. */
@@ -36,12 +64,25 @@ export interface MlModel {
   model_version: string;
   status: MlModelStatus;
   passed_gate: boolean;
-  /** Minimum mean AUC required to use the model (0.65). */
+  /** Minimum mean AUC required to use the model; equals `gate.min_mean_auc`. */
   gate_auc: number;
+  /** All quality-gate criteria (null or absent in reports stored before v2). */
+  gate?: MlGate | null;
+  /** Mean within-month AUC over the test years (0.5 = coin flip). */
   mean_auc: number | null;
+  /** Share of test years with AUC above 0.5 (decimal fraction, 0..1). */
+  win_share?: number | null;
+  /** Mean top-vs-bottom 10% 1-year return spread (decimal fraction). */
+  mean_spread?: number | null;
+  /** What the model predicts, e.g. "1-year total return ≥ 10%". */
+  label_definition?: string | null;
+  /** Which stocks and dates the model was trained on. */
+  training_population?: string | null;
+  feature_set_version?: string | null;
+  feature_count?: number | null;
   rows_train: number;
   tickers_scored: number;
-  /** Share of training rows labelled as having beaten the market, in [0, 1]. */
+  /** Share of training rows with a 1-year return ≥ 10%, in [0, 1]. */
   positive_rate: number | null;
   /** Why the model was skipped or fell below the gate. */
   reason: string | null;
@@ -79,14 +120,67 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+/** Optional v2 fields may be absent (older reports), null or a number. */
+function isOptionalNumber(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "number";
+}
+
+/** The API sends `null` for fields an older or skipped run did not record. */
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "string";
+}
+
+function isGate(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (isRecord(value) &&
+      typeof value.min_mean_auc === "number" &&
+      isOptionalNumber(value.min_win_share) &&
+      isOptionalNumber(value.min_mean_spread))
+  );
+}
+
+function isFold(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isOptionalNumber(value.top_bottom_spread) &&
+    (value.months === undefined || typeof value.months === "number")
+  );
+}
+
 function isModel(value: unknown): value is MlModel {
   return (
     isRecord(value) &&
     MODEL_STATUSES.includes(value.status as MlModelStatus) &&
     typeof value.gate_auc === "number" &&
+    isGate(value.gate) &&
+    isOptionalNumber(value.win_share) &&
+    isOptionalNumber(value.mean_spread) &&
+    isOptionalString(value.label_definition) &&
+    isOptionalString(value.training_population) &&
+    isOptionalString(value.feature_set_version) &&
+    isOptionalNumber(value.feature_count) &&
     Array.isArray(value.folds) &&
+    value.folds.every(isFold) &&
     Array.isArray(value.feature_importance)
   );
+}
+
+/**
+ * The model's quality-gate criteria, falling back for reports stored
+ * before the v2 model: the AUC minimum comes from `gate_auc` and the other
+ * thresholds are unknown (null, shown as N/A).
+ *
+ * @param model The trained model report.
+ * @returns The three gate thresholds (decimal fractions; AUC in 0..1).
+ */
+export function resolveGate(model: MlModel): MlGateCriteria {
+  return {
+    min_mean_auc: model.gate?.min_mean_auc ?? model.gate_auc,
+    min_win_share: model.gate?.min_win_share ?? null,
+    min_mean_spread: model.gate?.min_mean_spread ?? null,
+  };
 }
 
 function isSettings(value: unknown): value is MlSettings {

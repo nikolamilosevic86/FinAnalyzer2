@@ -2,9 +2,12 @@
 
 A model is registered only when it passes **both** gates:
 
-- **Absolute gate (§2.3):** mean out-of-sample AUC ≥ 0.65. Below that,
-  the failure is documented and features iterated — never silently
-  shipped.
+- **Quality gate (decision 18).** All three must hold over the walk-forward test years:
+  mean within-month AUC ≥ 0.53; AUC above 0.5 in ≥ 70% of years; and a positive mean
+  top-minus-bottom decile return spread. The original 0.65 target (§2.3) came from
+  the paper's random-split results. On clean point-in-time data, honest
+  one-year stock-ranking models reach about 0.52–0.57, so 0.65 could only be passed
+  by a leaking model.
 - **Improvement gate (§8.5):** mean AUC ≥ incumbent + 0.02 (2 points).
 
 Registered artifacts are frozen and carry full metadata (model version,
@@ -22,8 +25,12 @@ from typing import Any
 
 from app.ml.train import FoldMetrics
 
-# Absolute out-of-sample gate (design §2.3).
-AUC_GATE = 0.65
+# Quality gate (decision 18): mean within-month AUC, share of test years better than
+# a coin flip, and the mean top-minus-bottom decile 12-month return spread.
+AUC_GATE = 0.53
+MIN_WIN_SHARE = 0.7
+MIN_MEAN_SPREAD = 0.0
+_COIN_FLIP_AUC = 0.5
 # Improvement margin over the incumbent (design §8.5: ≥ 2 points).
 IMPROVEMENT_MARGIN = 0.02
 # Epsilon for float-safe "exactly at the margin" comparisons.
@@ -82,8 +89,45 @@ class ModelArtifact:
             "trained_at": self.trained_at.isoformat() if self.trained_at else None,
             "improvement": self.improvement,
             "auc_gate": AUC_GATE,
+            "min_win_share": MIN_WIN_SHARE,
+            "min_mean_spread": MIN_MEAN_SPREAD,
             "improvement_margin": IMPROVEMENT_MARGIN,
         }
+
+
+def gate_summary(folds: list[FoldMetrics]) -> dict[str, Any]:
+    """Evaluate the three quality-gate criteria over the walk-forward folds.
+
+    Args:
+        folds: Per-test-year out-of-sample metrics.
+
+    Returns:
+        ``mean_auc``, ``win_share`` (share of years with AUC > 0.5) and
+        ``mean_spread`` (mean top-minus-bottom decile return, decimal fraction).
+        Each is None when undefined. ``passed`` is True only when every fold has an
+        AUC and all three criteria hold.
+    """
+    aucs = [float(f.auc) for f in folds if f.auc is not None]
+    spreads = [float(f.top_bottom_spread) for f in folds if f.top_bottom_spread is not None]
+    mean_auc = sum(aucs) / len(aucs) if aucs else None
+    win_share = sum(a > _COIN_FLIP_AUC for a in aucs) / len(aucs) if aucs else None
+    mean_spread = sum(spreads) / len(spreads) if spreads else None
+    passed = (
+        bool(folds)
+        and len(aucs) == len(folds)
+        and mean_auc is not None
+        and mean_auc >= AUC_GATE - _EPSILON
+        and win_share is not None
+        and win_share >= MIN_WIN_SHARE - _EPSILON
+        and mean_spread is not None
+        and mean_spread > MIN_MEAN_SPREAD
+    )
+    return {
+        "mean_auc": mean_auc,
+        "win_share": win_share,
+        "mean_spread": mean_spread,
+        "passed": passed,
+    }
 
 
 def should_register(
@@ -91,26 +135,22 @@ def should_register(
     *,
     incumbent_auc: float | None,
 ) -> bool:
-    """Whether the fold metrics pass both registration gates.
+    """Whether the fold metrics pass the quality gate and the improvement gate.
 
     Args:
         folds: The challenger's per-fold out-of-sample metrics.
         incumbent_auc: The incumbent's mean AUC (None = first model).
 
     Returns:
-        True when every fold has a defined AUC, the mean AUC clears the
-        absolute gate, and (when an incumbent exists) the improvement
-        margin is met.
+        True when :func:`gate_summary` passes and, if an incumbent exists, the mean
+        AUC beats it by the improvement margin.
     """
-    if not folds or any(fold.auc is None for fold in folds):
-        return False
-    aucs = [float(fold.auc) for fold in folds if fold.auc is not None]
-    mean_auc = sum(aucs) / len(aucs)
-    if mean_auc < AUC_GATE - _EPSILON:
+    summary = gate_summary(folds)
+    if not summary["passed"]:
         return False
     if incumbent_auc is None:
-        return mean_auc >= AUC_GATE - _EPSILON
-    return mean_auc >= incumbent_auc + IMPROVEMENT_MARGIN - _EPSILON
+        return True
+    return float(summary["mean_auc"]) >= incumbent_auc + IMPROVEMENT_MARGIN - _EPSILON
 
 
 def register_model(
