@@ -139,6 +139,8 @@ export function HelpPage() {
 
         <Section title="Refreshing the data">
           <p>{HELP.pipeline}</p>
+          <p>{HELP.pipelineProgressive}</p>
+          <p>{HELP.priceChange}</p>
           <p>
             While a run is active the panel shows a progress bar and the current
             step; "Show details" lists every stage with how many items are done

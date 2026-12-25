@@ -27,7 +27,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { RankingRow } from "../../api/types";
+import { isScoredRow, type RankingRow } from "../../api/types";
 import { ChartTooltip } from "../charts/ChartTooltip";
 import { DataTableFallback } from "../charts/DataTableFallback";
 import {
@@ -56,11 +56,17 @@ function bucketColor(start: number): string {
 /**
  * KPI tiles and charts for the ranked rows on the current page.
  *
+ * Rows that are not scored yet are ignored (they have no score to chart).
+ *
  * Args (props):
- *   rows: Ranked rows on the current page (page-scoped figures).
+ *   rows: Rows on the current page (page-scoped figures).
  *   total: Companies scored in the whole run (universe figure).
  */
-export function DashboardInsights({ rows, total }: DashboardInsightsProps) {
+export function DashboardInsights({
+  rows: allRows,
+  total,
+}: DashboardInsightsProps) {
+  const rows = useMemo(() => allRows.filter(isScoredRow), [allRows]);
   const animate = !prefersReducedMotion();
   const [activeGrade, setActiveGrade] = useState<number | null>(null);
 

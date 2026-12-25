@@ -41,6 +41,9 @@ const ROWS: RankingRow[] = [
     riskBand: "Moderate",
     annualizedVol: 0.28,
     dividendYield: 0.004,
+    price: 190.1,
+    change1d: 0.004,
+    priceDate: "2026-12-24",
   },
   {
     ticker: "NVDA",
@@ -55,6 +58,9 @@ const ROWS: RankingRow[] = [
     riskBand: "High",
     annualizedVol: 0.48,
     dividendYield: null,
+    price: 130.2,
+    change1d: -0.011,
+    priceDate: "2026-12-24",
   },
 ];
 

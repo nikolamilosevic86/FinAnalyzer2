@@ -35,7 +35,7 @@ const STAGES: PipelineStatus["stages"] = [
     status: "done",
     done: 3,
     total: 3,
-    failed: 0,
+    failed: 3,
   },
   {
     name: "prices",
@@ -202,9 +202,73 @@ describe("PipelinePanel", () => {
     expect(items[1]).toHaveTextContent("Prices");
     expect(items[1]).toHaveTextContent("Running");
     expect(items[1]).toHaveTextContent("40/100");
-    expect(items[1]).toHaveTextContent("2 failed");
-    expect(items[0]).not.toHaveTextContent("failed");
+    expect(items[1]).not.toHaveTextContent("failed");
+    expect(items[0]).toHaveTextContent("3 failed");
     expect(items[2]).toHaveTextContent("Pending");
+  });
+
+  it("summarises every running stage when stages run in parallel", async () => {
+    stubApi(
+      makeStatus({
+        state: "running",
+        progress: 0.3,
+        current_stage: null,
+        stages: [
+          {
+            name: "prices",
+            label: "Prices",
+            status: "running",
+            done: 120,
+            total: 576,
+            failed: 4,
+          },
+          {
+            name: "statements",
+            label: "Statements",
+            status: "running",
+            done: 80,
+            total: 576,
+            failed: 0,
+          },
+          {
+            name: "news",
+            label: "News",
+            status: "pending",
+            done: 0,
+            total: 0,
+            failed: 0,
+          },
+        ],
+      }),
+    );
+    renderWithClient(<PipelinePanel />);
+    expect(
+      await screen.findByText("Prices 120/576 · Statements 80/576"),
+    ).toBeVisible();
+    expect(screen.queryByText(/News/)).toBeNull();
+    expect(screen.queryByText(/failed/)).toBeNull();
+  });
+
+  it("falls back to the current stage when no stage is marked running", async () => {
+    stubApi(
+      makeStatus({
+        state: "running",
+        progress: 0.3,
+        current_stage: "scoring",
+        stages: [
+          {
+            name: "scoring",
+            label: "Scoring",
+            status: "pending",
+            done: 0,
+            total: 0,
+            failed: 0,
+          },
+        ],
+      }),
+    );
+    renderWithClient(<PipelinePanel />);
+    expect(await screen.findByText("Scoring")).toBeVisible();
   });
 
   it("offers Resume and Stop when paused", async () => {

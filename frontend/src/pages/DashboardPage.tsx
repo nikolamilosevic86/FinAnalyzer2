@@ -8,6 +8,7 @@
 import {
   ArrowDownToLine,
   ArrowRotateRight,
+  CircleInfo,
   Clock,
   Star,
   Database,
@@ -34,11 +35,13 @@ import { exportRankingCsvDownload } from "../components/dashboard/csv";
 import { EmptyState } from "../components/ui/EmptyState";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Segmented } from "../components/ui/Segmented";
-import type { RankingRow } from "../api/types";
+import { isScoredRow, type RankingRow } from "../api/types";
 
 const VISIBLE_COLUMNS = [
   "ticker",
   "name",
+  "price",
+  "change1d",
   "score",
   "grade",
   "riskBand",
@@ -112,6 +115,7 @@ export function DashboardPage({
     page,
     pageSize: 50,
     universe,
+    includeUnscored: true,
     ...(filterActive ? { tickers: tickerFilter.join(",") } : {}),
     enabled: !(filterActive && tickerFilter.length === 0),
   });
@@ -270,13 +274,17 @@ export function DashboardPage({
     ? Math.max(1, Math.ceil(data.total / data.page_size))
     : 1;
   const trimmedQuery = query.trim();
+  const hasUnscored = rows.some((row) => !isScoredRow(row));
 
   return (
     <div className="flex flex-col gap-6">
       {header}
       {pipelinePanel}
 
-      <DashboardInsights rows={rows} total={data?.total ?? rows.length} />
+      <DashboardInsights
+        rows={rows}
+        total={data?.scoredTotal ?? data?.total ?? rows.length}
+      />
 
       <Card className="border-border/60 gap-4 border p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -285,15 +293,18 @@ export function DashboardPage({
             {data && data.total > 0 && (
               <>
                 <Chip size="sm" variant="soft" color="accent">
-                  {data.total} companies
+                  {data.scoredTotal ?? data.total} scored · {data.total}{" "}
+                  companies
                 </Chip>
-                <span className="text-muted flex items-center gap-1 text-xs">
-                  <Clock className="size-3.5" />
-                  <span>
-                    run {data.run_id} · computed{" "}
-                    {formatComputedAt(data.computed_at)}
+                {data.run_id !== "" && (
+                  <span className="text-muted flex items-center gap-1 text-xs">
+                    <Clock className="size-3.5" />
+                    <span>
+                      run {data.run_id} · computed{" "}
+                      {formatComputedAt(data.computed_at)}
+                    </span>
                   </span>
-                </span>
+                )}
               </>
             )}
           </div>
@@ -310,6 +321,16 @@ export function DashboardPage({
             </SearchField.Group>
           </SearchField>
         </div>
+
+        {hasUnscored && (
+          <p
+            role="status"
+            className="text-muted bg-surface-secondary flex items-center gap-2 rounded-xl px-3 py-2 text-sm"
+          >
+            <CircleInfo className="size-4 shrink-0" aria-hidden="true" />
+            {HELP.unscoredNote}
+          </p>
+        )}
 
         {visibleRows.length === 0 ? (
           <EmptyState height={160}>

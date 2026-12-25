@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
 from app.db.models import Company
 from app.scoring.runner import run_scoring
 
@@ -282,3 +283,119 @@ def test_ranking_rows_expose_risk_band_and_dividend_yield(
     assert rows["UNK"]["risk_band"] is None
     assert rows["UNK"]["annualized_vol"] is None
     assert rows["UNK"]["dividend_yield"] is None
+
+
+async def _add_prices(session: AsyncSession, ticker: str, closes: list[float]) -> None:
+    from datetime import date, timedelta
+    from decimal import Decimal
+
+    from app.db.models import PriceDaily
+
+    start = date(2026, 12, 1)
+    for offset, close in enumerate(closes):
+        value = Decimal(str(close))
+        session.add(
+            PriceDaily(
+                ticker=ticker,
+                date=start + timedelta(days=offset),
+                open=value,
+                high=value,
+                low=value,
+                close=value,
+                adj_close=value,
+                volume=1000,
+            )
+        )
+    await session.commit()
+
+
+async def _seed_unscored(session: AsyncSession) -> None:
+    session.add(Company(ticker="NEW", name="Newco", currency="USD", is_sp500=True))
+    session.add(Company(ticker="NOPX", name="No prices", currency="USD", is_sp500=True))
+    await session.commit()
+    await _add_prices(session, "NEW", [100.0, 110.0])
+
+
+def test_unscored_rows_hidden_by_default(client: TestClient, db_session: AsyncSession) -> None:
+    import asyncio
+
+    asyncio.run(_seed_and_score(db_session))
+    asyncio.run(_seed_unscored(db_session))
+
+    tickers = {row["ticker"] for row in client.get("/api/v1/ranking").json()["rows"]}
+
+    assert "NEW" not in tickers
+
+
+def test_include_unscored_appends_priced_companies_after_scored(
+    client: TestClient, db_session: AsyncSession
+) -> None:
+    import asyncio
+
+    asyncio.run(_seed_and_score(db_session))
+    asyncio.run(_seed_unscored(db_session))
+
+    payload = client.get("/api/v1/ranking", params={"include_unscored": "true"}).json()
+
+    rows = payload["rows"]
+    assert [row["scored"] for row in rows] == [True] * 5 + [False]
+    unscored = rows[-1]
+    assert unscored["ticker"] == "NEW"
+    assert unscored["score"] is None
+    assert unscored["grade"] is None
+    assert unscored["rank"] is None
+    assert unscored["pillars"] == {}
+    assert unscored["price"] == 110.0
+    assert unscored["change_1d"] == pytest.approx(0.1)
+    assert unscored["price_date"] == "2026-12-02"
+    assert payload["scored_total"] == 5
+    assert payload["total"] == 6
+    assert "NOPX" not in {row["ticker"] for row in rows}
+
+
+def test_scored_rows_carry_latest_price(client: TestClient, db_session: AsyncSession) -> None:
+    import asyncio
+
+    asyncio.run(_seed_and_score(db_session))
+    asyncio.run(_add_prices(db_session, "AAPL", [200.0, 190.0]))
+
+    rows = client.get("/api/v1/ranking").json()["rows"]
+    aapl = next(row for row in rows if row["ticker"] == "AAPL")
+
+    assert aapl["scored"] is True
+    assert aapl["price"] == 190.0
+    assert aapl["change_1d"] == pytest.approx(-0.05)
+    other = next(row for row in rows if row["ticker"] == "MSFT")
+    assert other["price"] is None
+    assert other["change_1d"] is None
+
+
+def test_include_unscored_works_before_any_scoring_run(
+    client: TestClient, db_session: AsyncSession
+) -> None:
+    import asyncio
+
+    asyncio.run(_seed_unscored(db_session))
+
+    payload = client.get("/api/v1/ranking", params={"include_unscored": "true"}).json()
+
+    assert payload["run_id"] == ""
+    assert payload["scored_total"] == 0
+    assert [row["ticker"] for row in payload["rows"]] == ["NEW"]
+
+
+def test_include_unscored_respects_universe_and_tickers_filters(
+    client: TestClient, db_session: AsyncSession
+) -> None:
+    import asyncio
+
+    asyncio.run(_seed_and_score(db_session))
+    asyncio.run(_seed_unscored(db_session))
+
+    europe = client.get(
+        "/api/v1/ranking", params={"include_unscored": "true", "universe": "europe"}
+    )
+    listed = client.get("/api/v1/ranking", params={"include_unscored": "true", "tickers": "NEW"})
+
+    assert europe.json()["rows"] == []
+    assert [row["ticker"] for row in listed.json()["rows"]] == ["NEW"]

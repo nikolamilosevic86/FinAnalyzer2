@@ -1,21 +1,28 @@
-"""Pipeline runner: the ordered refresh stages behind "Refresh all data".
+"""Pipeline runner: concurrent, streaming refresh lanes behind "Refresh all data".
 
-Stages (all scoped to the dashboard universe: S&P 500 + Euro Stoxx 50 + DAX):
+Scope: S&P 500 + Euro Stoxx 50 + DAX. After the universe check, independent
+*lanes* run concurrently so slow network I/O overlaps and data lands in the
+database (and therefore on the dashboard) as soon as each batch is downloaded:
 
-1. ``universe`` — seeded only when no active company exists yet;
-2. ``prices`` → 3. ``statements`` → 4. ``derived`` fundamentals;
-   a provisional scoring run is published after ``derived`` so the dashboard
-   fills in while news and sentiment are still loading;
-5. ``news`` → 6. ``sentiment`` (FinBERT; skipped when the optional NLP
-   runtime is missing) → 7. ``scoring`` (the final published run).
+- **prices** — Yahoo chart (yfinance fallback), appears on the dashboard first;
+- **statements** — EDGAR for US names with Yahoo as fallback (foreign filers,
+  no coverage), Yahoo for European names;
+- **derived** — valuation ratios per batch as soon as that batch's prices and
+  statements are stored, plus periodic interim scoring runs;
+- **news** → **sentiment** — headlines, scored while later batches download.
 
-Work is split into small batches with a controller checkpoint between each,
-so pause/stop respond within one batch. Per-ticker failures are counted and
-isolated (design §4.3 error-as-data); they never abort the run.
+Each lane fetches a batch concurrently (bounded, with exponential-backoff
+retries for transient errors — see :mod:`app.sync.prefetch`), then writes it in
+one short DB transaction. Tickers that failed transiently are retried once at
+the end of their lane; "no data" answers are final. A crashing lane is marked
+failed and never takes the run down. Pause/stop are honoured between batches in
+every lane. All database work is serialised by one lock; only the network I/O
+is concurrent.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
@@ -26,18 +33,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
 from app.db.models import Company
-from app.pipeline.controller import RunContext
+from app.pipeline.controller import PipelineStopped, RunContext
 from app.sync.derived_fundamentals import derive_fundamentals
-from app.sync.fundamentals import StatementSource, sync_statements
+from app.sync.fundamentals import sync_statements
 from app.sync.news import sync_news
+from app.sync.prefetch import CachedSource, fetch_with_retry, is_transient, prefetch
 from app.sync.prices import sync_prices
 
 logger = get_logger(__name__)
 
-# Tickers handled per batch between pause/stop checkpoints.
+# Tickers handled per batch between pause/stop checkpoints and DB commits.
 DEFAULT_BATCH_SIZE = 25
-# Safety bound on sentiment batches per run (each batch scores up to 500 items).
+# Safety bound on sentiment batches per drain (each batch scores up to 500 items).
 MAX_SENTIMENT_BATCHES = 200
+# Interim scoring: after the first derived batch, then every N derived batches.
+DEFAULT_SCORE_EVERY_BATCHES = 4
 
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 JobFn = Callable[[AsyncSession], Awaitable[dict[str, Any]]]
@@ -52,20 +62,61 @@ STAGES: list[tuple[str, str]] = [
     ("scoring", "Scoring & ranking"),
 ]
 
+_EDGAR = "edgar"
+_YAHOO_STATEMENTS = "yahoo_statements"
+
 
 @dataclass
 class PipelineDeps:
-    """External collaborators of the pipeline (injected; faked in tests)."""
+    """External collaborators and tuning of the pipeline (injected; faked in tests)."""
 
     seed_universe: Callable[[AsyncSession], Awaitable[int]]
     price_provider: Any
-    statement_sources: list[StatementSource]
+    us_statement_provider: Any
+    eu_statement_provider: Any
     dividends_provider: Any
     news_provider: Any
     sentiment_job: JobFn
     scoring_job: JobFn
     batch_size: int = DEFAULT_BATCH_SIZE
     eu_tickers: set[str] = field(default_factory=set)
+    prices_concurrency: int = 8
+    statements_concurrency: int = 8
+    news_concurrency: int = 4
+    base_delay: float = 1.0
+    retry_delay: float = 5.0
+    score_every_batches: int = DEFAULT_SCORE_EVERY_BATCHES
+
+
+@dataclass
+class _Shared:
+    """State shared by the lanes of one run."""
+
+    ctx: RunContext
+    factory: SessionFactory
+    deps: PipelineDeps
+    db: asyncio.Lock = field(default_factory=asyncio.Lock)
+    counts: dict[str, tuple[int, int]] = field(default_factory=dict)
+    eu: set[str] = field(default_factory=set)
+    late: set[str] = field(default_factory=set)
+    derive_failed: set[str] = field(default_factory=set)
+
+    def progress(self, name: str, done: int, total: int, failed: int) -> None:
+        """Record stage progress and refresh the human-readable summary."""
+        self.ctx.advance(name, done=done, failed=failed)
+        self.counts[name] = (done, total)
+        labels = dict(STAGES)
+        running = [
+            f"{labels[stage]} {finished}/{expected}"
+            for stage, (finished, expected) in self.counts.items()
+            if expected and finished < expected
+        ]
+        self.ctx.set_message(" · ".join(running) if running else "Finishing up…")
+
+    async def with_session(self, work: Callable[[AsyncSession], Awaitable[Any]]) -> Any:
+        """Run ``work`` in a short-lived session while holding the DB lock."""
+        async with self.db, self.factory() as session:
+            return await work(session)
 
 
 def _is_core_company() -> Any:
@@ -74,30 +125,286 @@ def _is_core_company() -> Any:
     )
 
 
-async def _core_tickers(factory: SessionFactory) -> list[str]:
-    async with factory() as session:
+def _batches(items: list[str], size: int) -> list[list[str]]:
+    return [items[i : i + size] for i in range(0, len(items), size)]
+
+
+async def _core_tickers(shared: _Shared) -> list[str]:
+    async def work(session: AsyncSession) -> list[str]:
         rows = await session.execute(select(Company.ticker).where(_is_core_company()))
         return sorted(rows.scalars())
 
+    result: list[str] = await shared.with_session(work)
+    return result
 
-async def _core_count(factory: SessionFactory) -> int:
-    async with factory() as session:
+
+async def _core_count(shared: _Shared) -> int:
+    async def work(session: AsyncSession) -> int:
         count = await session.execute(
             select(func.count()).select_from(Company).where(_is_core_company())
         )
         return int(count.scalar_one())
 
+    result: int = await shared.with_session(work)
+    return result
 
-def _batches(items: list[str], size: int) -> list[list[str]]:
-    return [items[i : i + size] for i in range(0, len(items), size)]
+
+async def _europe_tickers(shared: _Shared) -> set[str]:
+    async def work(session: AsyncSession) -> set[str]:
+        rows = await session.execute(
+            select(Company.ticker).where(
+                Company.is_eurostoxx50.is_(True) | Company.is_dax.is_(True)
+            )
+        )
+        return set(rows.scalars())
+
+    found: set[str] = await shared.with_session(work)
+    return found | shared.deps.eu_tickers
 
 
-async def _publish_scoring(ctx: RunContext, factory: SessionFactory, deps: PipelineDeps) -> None:
-    """Run scoring once; count it when a run was actually published."""
-    async with factory() as session:
-        result = await deps.scoring_job(session)
+FetchFn = Callable[[str], Awaitable[Any]]
+ApplyFn = Callable[[AsyncSession, list[str], dict[str, Any]], Awaitable[tuple[int, int]]]
+
+
+async def _store(
+    shared: _Shared, apply: ApplyFn, batch: list[str], results: dict[str, Any]
+) -> tuple[int, int]:
+    """Write one downloaded batch in a single short transaction."""
+
+    async def work(session: AsyncSession) -> tuple[int, int]:
+        return await apply(session, batch, results)
+
+    stored: tuple[int, int] = await shared.with_session(work)
+    return stored
+
+
+async def _fetch_lane(  # noqa: PLR0913 - one cohesive lane description
+    shared: _Shared,
+    name: str,
+    tickers: list[str],
+    *,
+    fetch: FetchFn,
+    apply: ApplyFn,
+    concurrency: int,
+    attempts: int,
+    batch_done: Callable[[int, list[str]], Awaitable[None]] | None = None,
+) -> None:
+    """Download → store → report, batch by batch, then retry transient failures once."""
+    deps, ctx = shared.deps, shared.ctx
+    batches = _batches(tickers, deps.batch_size)
+    total = len(tickers)
+    ctx.begin_stage(name, total=total)
+    done = failed = 0
+    retry: list[str] = []
+    for index, batch in enumerate(batches):
+        await ctx.checkpoint()
+        results = await prefetch(
+            fetch, batch, concurrency=concurrency, attempts=attempts, base_delay=deps.base_delay
+        )
+        _ok, bad = await _store(shared, apply, batch, results)
+        retry.extend(ticker for ticker in batch if is_transient(results[ticker]))
+        done += len(batch)
+        failed += bad
+        shared.progress(name, done, total, failed)
+        if batch_done is not None:
+            await batch_done(index, batch)
+    if retry:
+        await ctx.checkpoint()
+        await asyncio.sleep(deps.retry_delay)
+        results = await prefetch(
+            fetch, retry, concurrency=concurrency, attempts=attempts, base_delay=deps.base_delay
+        )
+        recovered, _bad = await _store(shared, apply, retry, results)
+        failed = max(0, failed - recovered)
+        shared.late.update(ticker for ticker in retry if not isinstance(results[ticker], Exception))
+        shared.progress(name, done, total, failed)
+    ctx.finish_stage(name)
+
+
+def _prices_apply(deps: PipelineDeps) -> ApplyFn:
+    async def apply(
+        session: AsyncSession, batch: list[str], results: dict[str, Any]
+    ) -> tuple[int, int]:
+        result = await sync_prices(session, CachedSource("prefetched", results), batch)
+        return len(result.succeeded), len(result.failed)
+
+    return apply
+
+
+def _statements_fetch(shared: _Shared) -> FetchFn:
+    """EDGAR (with retries) → Yahoo fallback for US names; Yahoo only for Europe."""
+    deps = shared.deps
+
+    async def fetch(ticker: str) -> Any:
+        if ticker not in shared.eu:
+            outcome = await fetch_with_retry(
+                deps.us_statement_provider.get_statements,
+                ticker,
+                attempts=3,
+                base_delay=deps.base_delay,
+                sleep=asyncio.sleep,
+            )
+            if not isinstance(outcome, Exception):
+                return (_EDGAR, outcome)
+        outcome = await fetch_with_retry(
+            deps.eu_statement_provider.get_statements,
+            ticker,
+            attempts=3,
+            base_delay=deps.base_delay,
+            sleep=asyncio.sleep,
+        )
+        if isinstance(outcome, Exception):
+            raise outcome
+        return (_YAHOO_STATEMENTS, outcome)
+
+    return fetch
+
+
+def _statements_apply() -> ApplyFn:
+    async def apply(
+        session: AsyncSession, batch: list[str], results: dict[str, Any]
+    ) -> tuple[int, int]:
+        by_source: dict[str, dict[str, Any]] = {_EDGAR: {}, _YAHOO_STATEMENTS: {}}
+        for ticker, outcome in results.items():
+            if isinstance(outcome, Exception):
+                by_source[_YAHOO_STATEMENTS][ticker] = outcome
+            else:
+                source, rows = outcome
+                by_source[source][ticker] = rows
+        sources = [
+            CachedSource(_EDGAR, by_source[_EDGAR], rank=0),
+            CachedSource(_YAHOO_STATEMENTS, by_source[_YAHOO_STATEMENTS], rank=1),
+        ]
+        result = await sync_statements(session, sources, batch)  # type: ignore[arg-type]
+        return len(result.succeeded), len(result.failed)
+
+    return apply
+
+
+def _news_apply(shared: _Shared) -> ApplyFn:
+    async def apply(
+        session: AsyncSession, batch: list[str], results: dict[str, Any]
+    ) -> tuple[int, int]:
+        await sync_news(session, CachedSource("prefetched", results), batch, eu_tickers=shared.eu)
+        bad = sum(1 for ticker in batch if is_transient(results[ticker]))
+        return len(batch) - bad, bad
+
+    return apply
+
+
+async def _derive_batch(shared: _Shared, batch: list[str]) -> None:
+    """Fetch dividends concurrently, then derive ratios for ``batch`` in one transaction."""
+    deps = shared.deps
+    dividends = await prefetch(
+        deps.dividends_provider.get_dividends,
+        batch,
+        concurrency=deps.prices_concurrency,
+        attempts=2,
+        base_delay=deps.base_delay,
+    )
+    source = CachedSource("prefetched", dividends)
+
+    async def work(session: AsyncSession) -> Any:
+        return await derive_fundamentals(session, batch, dividends_provider=source)
+
+    result = await shared.with_session(work)
+    shared.derive_failed.difference_update(batch)
+    shared.derive_failed.update(result.failed)
+
+
+async def _score(shared: _Shared) -> None:
+    async def work(session: AsyncSession) -> dict[str, Any]:
+        return await shared.deps.scoring_job(session)
+
+    result = await shared.with_session(work)
     if result.get("published"):
-        ctx.note_publish()
+        shared.ctx.note_publish()
+
+
+async def _derived_lane(
+    shared: _Shared,
+    tickers: list[str],
+    ready: dict[str, list[asyncio.Event]],
+) -> None:
+    """Derive ratios per batch once that batch's prices and statements are stored."""
+    deps, ctx = shared.deps, shared.ctx
+    batches = _batches(tickers, deps.batch_size)
+    ctx.begin_stage("derived", total=len(tickers))
+    done = 0
+    for index, batch in enumerate(batches):
+        await ready["prices"][index].wait()
+        await ready["statements"][index].wait()
+        await ctx.checkpoint()
+        await _derive_batch(shared, batch)
+        done += len(batch)
+        shared.progress("derived", done, len(tickers), len(shared.derive_failed))
+        if index == 0 or (index + 1) % deps.score_every_batches == 0:
+            await _score(shared)
+    ctx.finish_stage("derived")
+
+
+async def _sentiment_lane(shared: _Shared, signals: asyncio.Queue[bool]) -> None:
+    """Score pending headlines whenever a news batch lands; drain the queue at the end."""
+    ctx = shared.ctx
+    ctx.begin_stage("sentiment")
+    scored = failed = 0
+    skipped = False
+    while True:
+        last = await signals.get()
+        if skipped:
+            if last:
+                break
+            continue
+        await ctx.checkpoint()
+        for _ in range(MAX_SENTIMENT_BATCHES):
+            # Model inference is slow: use its own session, never the shared DB lock,
+            # so downloads/writes in the other lanes are not blocked meanwhile.
+            async with shared.factory() as session:
+                result = await shared.deps.sentiment_job(session)
+            if result.get("error"):
+                ctx.skip_stage("sentiment", f"Sentiment skipped: {result['error']}")
+                skipped = True
+                break
+            batch_scored = int(result.get("scored") or 0)
+            scored += batch_scored
+            failed += int(result.get("failed") or 0)
+            shared.ctx.advance("sentiment", done=scored, failed=failed)
+            if batch_scored == 0:
+                break
+            await ctx.checkpoint()
+        if last:
+            break
+    if not skipped:
+        ctx.finish_stage("sentiment")
+
+
+async def _guarded(shared: _Shared, name: str, body: Awaitable[None], release: list[Any]) -> None:
+    """Run one lane; a crash marks only that stage failed. Always unblocks dependants."""
+    try:
+        await body
+    except (PipelineStopped, asyncio.CancelledError):
+        raise
+    except Exception as exc:  # noqa: BLE001 - isolate lane failures, details to the log
+        logger.error("pipeline_lane_failed", lane=name, error=str(exc))
+        shared.ctx.fail_stage(name)
+    finally:
+        for event in release:
+            event.set()
+
+
+async def _run_lanes(lanes: list[Awaitable[None]]) -> None:
+    """Run lanes concurrently; on stop/cancel, cancel siblings and re-raise the stop."""
+    tasks = [asyncio.ensure_future(lane) for lane in lanes]
+    try:
+        await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+        stopped = next((o for o in outcomes if isinstance(o, PipelineStopped)), None)
+        if stopped is not None:
+            raise stopped from None
+        raise
 
 
 def make_runner(
@@ -106,146 +413,108 @@ def make_runner(
     """Build the pipeline coroutine for :class:`PipelineController`.
 
     Args:
-        factory: Session factory; each batch uses its own short-lived session.
-        deps: Providers and jobs.
+        factory: Session factory; every database block uses its own short session.
+        deps: Providers, jobs and tuning.
 
     Returns:
         The runner callable receiving a :class:`RunContext`.
     """
 
     async def run(ctx: RunContext) -> None:
+        shared = _Shared(ctx=ctx, factory=factory, deps=deps)
         ctx.declare_stages(STAGES)
 
         ctx.begin_stage("universe")
         ctx.set_message("Checking the company universe…")
-        if await _core_count(factory) == 0:
+        if await _core_count(shared) == 0:
             ctx.set_message("Building the company universe (first run)…")
-            async with factory() as session:
-                await deps.seed_universe(session)
+            await shared.with_session(deps.seed_universe)
             ctx.finish_stage("universe")
         else:
             ctx.skip_stage("universe")
         await ctx.checkpoint()
 
-        tickers = await _core_tickers(factory)
-        batches = _batches(tickers, deps.batch_size)
+        tickers = await _core_tickers(shared)
+        shared.eu = await _europe_tickers(shared)
+        # One ordering for every lane keeps batch i comparable across lanes
+        # (derived waits for batch i of prices *and* statements). US names first:
+        # they have the richest data, so the first ranking is useful early.
+        tickers = sorted(tickers, key=lambda t: (t in shared.eu, t))
+        batch_count = len(_batches(tickers, deps.batch_size))
+        ready = {
+            lane: [asyncio.Event() for _ in range(batch_count)] for lane in ("prices", "statements")
+        }
 
-        await _run_batched(
-            ctx, "prices", "Fetching prices", batches, len(tickers), factory, _prices(deps)
+        def signal(lane: str) -> Callable[[int, list[str]], Awaitable[None]]:
+            async def mark(index: int, _batch: list[str]) -> None:
+                ready[lane][index].set()
+
+            return mark
+
+        news_signals: asyncio.Queue[bool] = asyncio.Queue()
+
+        async def news_batch_done(index: int, _batch: list[str]) -> None:
+            news_signals.put_nowait(index == batch_count - 1)
+
+        async def finish_news_signal() -> None:
+            news_signals.put_nowait(True)
+
+        prices = _fetch_lane(
+            shared,
+            "prices",
+            tickers,
+            fetch=deps.price_provider.get_prices,
+            apply=_prices_apply(deps),
+            concurrency=deps.prices_concurrency,
+            attempts=3,
+            batch_done=signal("prices"),
         )
-        await _run_batched(
-            ctx,
+        statements = _fetch_lane(
+            shared,
             "statements",
-            "Loading financial statements",
-            batches,
-            len(tickers),
-            factory,
-            _statements(deps),
+            tickers,
+            fetch=_statements_fetch(shared),
+            apply=_statements_apply(),
+            concurrency=deps.statements_concurrency,
+            attempts=1,
+            batch_done=signal("statements"),
         )
-        await _run_batched(
-            ctx,
-            "derived",
-            "Deriving valuation ratios",
-            batches,
-            len(tickers),
-            factory,
-            _derived(deps),
+        news = _fetch_lane(
+            shared,
+            "news",
+            tickers,
+            fetch=deps.news_provider.get_news,
+            apply=_news_apply(shared),
+            concurrency=deps.news_concurrency,
+            attempts=3,
+            batch_done=news_batch_done,
         )
 
-        ctx.set_message("Publishing a provisional ranking…")
-        await _publish_scoring(ctx, factory, deps)
-        await ctx.checkpoint()
+        async def news_lane() -> None:
+            try:
+                await news
+            finally:
+                await finish_news_signal()
 
-        await _run_batched(
-            ctx, "news", "Fetching news", batches, len(tickers), factory, _news(deps)
-        )
-        await _run_sentiment(ctx, factory, deps)
+        lanes: list[Awaitable[None]] = [
+            _guarded(shared, "prices", prices, ready["prices"]),
+            _guarded(shared, "statements", statements, ready["statements"]),
+            _guarded(shared, "derived", _derived_lane(shared, tickers, ready), []),
+            _guarded(shared, "news", news_lane(), []),
+            _guarded(shared, "sentiment", _sentiment_lane(shared, news_signals), []),
+        ]
+        await _run_lanes(lanes)
 
+        ctx.set_message("Finalising…")
+        late = shared.derive_failed | shared.late
+        if late:
+            for batch in _batches(sorted(late), deps.batch_size):
+                await ctx.checkpoint()
+                await _derive_batch(shared, batch)
         ctx.begin_stage("scoring")
         ctx.set_message("Computing the final ranking…")
-        await _publish_scoring(ctx, factory, deps)
+        await _score(shared)
         ctx.finish_stage("scoring")
         ctx.set_message("Done.")
 
     return run
-
-
-BatchFn = Callable[[AsyncSession, list[str]], Awaitable[tuple[int, int]]]
-
-
-async def _run_batched(
-    ctx: RunContext,
-    name: str,
-    message: str,
-    batches: list[list[str]],
-    total: int,
-    factory: SessionFactory,
-    work: BatchFn,
-) -> None:
-    """Run ``work`` over every batch with a checkpoint between batches."""
-    ctx.begin_stage(name, total=total)
-    done = failed = 0
-    for batch in batches:
-        await ctx.checkpoint()
-        ctx.set_message(f"{message} ({done}/{total})…")
-        async with factory() as session:
-            _ok, bad = await work(session, batch)
-        done += len(batch)
-        failed += bad
-        ctx.advance(name, done=done, failed=failed)
-    ctx.finish_stage(name)
-
-
-def _prices(deps: PipelineDeps) -> BatchFn:
-    async def work(session: AsyncSession, batch: list[str]) -> tuple[int, int]:
-        result = await sync_prices(session, deps.price_provider, batch)
-        return len(result.succeeded), len(result.failed)
-
-    return work
-
-
-def _statements(deps: PipelineDeps) -> BatchFn:
-    async def work(session: AsyncSession, batch: list[str]) -> tuple[int, int]:
-        result = await sync_statements(session, deps.statement_sources, batch)
-        return len(result.succeeded), len(result.failed)
-
-    return work
-
-
-def _derived(deps: PipelineDeps) -> BatchFn:
-    async def work(session: AsyncSession, batch: list[str]) -> tuple[int, int]:
-        result = await derive_fundamentals(
-            session, batch, dividends_provider=deps.dividends_provider
-        )
-        return len(result.succeeded) + len(result.skipped), len(result.failed)
-
-    return work
-
-
-def _news(deps: PipelineDeps) -> BatchFn:
-    async def work(session: AsyncSession, batch: list[str]) -> tuple[int, int]:
-        await sync_news(session, deps.news_provider, batch, eu_tickers=deps.eu_tickers)
-        return len(batch), 0
-
-    return work
-
-
-async def _run_sentiment(ctx: RunContext, factory: SessionFactory, deps: PipelineDeps) -> None:
-    """Score pending news in capped batches until the queue is drained."""
-    ctx.begin_stage("sentiment")
-    scored = failed = 0
-    for _ in range(MAX_SENTIMENT_BATCHES):
-        await ctx.checkpoint()
-        ctx.set_message(f"Scoring news sentiment ({scored} headlines so far)…")
-        async with factory() as session:
-            result = await deps.sentiment_job(session)
-        if result.get("error"):
-            ctx.skip_stage("sentiment", f"Sentiment skipped: {result['error']}")
-            return
-        batch_scored = int(result.get("scored") or 0)
-        scored += batch_scored
-        failed += int(result.get("failed") or 0)
-        ctx.advance("sentiment", done=scored, failed=failed)
-        if batch_scored == 0:
-            break
-    ctx.finish_stage("sentiment")

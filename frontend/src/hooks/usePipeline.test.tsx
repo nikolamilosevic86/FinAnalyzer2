@@ -240,6 +240,74 @@ describe("usePipeline", () => {
       expect(isInvalidated(["ranking", { page: 1 }])).toBe(true);
     });
 
+    const stage = (done: number): PipelineStatus["stages"] => [
+      {
+        name: "prices",
+        label: "Prices",
+        status: "running",
+        done,
+        total: 100,
+        failed: 0,
+      },
+      {
+        name: "statements",
+        label: "Statements",
+        status: "running",
+        done: 5,
+        total: 100,
+        failed: 0,
+      },
+    ];
+
+    it("invalidates only ranking queries when stage progress advances", async () => {
+      const { result } = setup([
+        makeStatus({ state: "running", stages: stage(10) }),
+        makeStatus({ state: "running", stages: stage(20) }),
+      ]);
+      await waitFor(() => expect(result.current.status?.state).toBe("running"));
+      expect(isInvalidated(["ranking", { page: 1 }])).toBe(false);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      await waitFor(() =>
+        expect(result.current.status?.stages[0]?.done).toBe(20),
+      );
+      expect(isInvalidated(["ranking", { page: 1 }])).toBe(true);
+      expect(isInvalidated(["company", "AAPL"])).toBe(false);
+    });
+
+    it("does not invalidate when the stage counts are unchanged between polls", async () => {
+      const { result } = setup([
+        makeStatus({ state: "running", progress: 0.1, stages: stage(10) }),
+        makeStatus({ state: "running", progress: 0.2, stages: stage(10) }),
+      ]);
+      await waitFor(() => expect(result.current.status?.state).toBe("running"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      await waitFor(() => expect(result.current.status?.progress).toBe(0.2));
+      expect(isInvalidated(["ranking", { page: 1 }])).toBe(false);
+    });
+
+    it("refetches the ranking at most once per poll", async () => {
+      const { result } = setup([
+        makeStatus({ state: "running", stages: stage(10) }),
+        makeStatus({ state: "running", stages: stage(20) }),
+      ]);
+      const spy = vi.spyOn(client, "invalidateQueries");
+      await waitFor(() => expect(result.current.status?.state).toBe("running"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      await waitFor(() =>
+        expect(result.current.status?.stages[0]?.done).toBe(20),
+      );
+      const resultInvalidations = spy.mock.calls.filter(
+        ([filters]) => filters?.predicate !== undefined,
+      );
+      expect(resultInvalidations).toHaveLength(1);
+    });
+
     it("does not invalidate when nothing changed between polls", async () => {
       const { result } = setup([
         makeStatus({ state: "running", published_runs: 2, progress: 0.1 }),

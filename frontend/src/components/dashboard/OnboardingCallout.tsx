@@ -6,6 +6,7 @@
 import { Sparkles, Xmark } from "@gravity-ui/icons";
 import { Button, Card } from "@heroui/react";
 import { useState } from "react";
+import { HELP } from "../../content/help";
 
 const STORAGE_KEY = "finanalyzer2.onboarding-dismissed";
 
@@ -78,6 +79,9 @@ export function OnboardingCallout() {
                 </li>
               </ol>
               <p className="text-muted mt-3 text-xs">
+                {HELP.onboardingProgressive}
+              </p>
+              <p className="text-muted mt-1 text-xs">
                 All numbers are model estimates based on historical data — not
                 financial advice.
               </p>

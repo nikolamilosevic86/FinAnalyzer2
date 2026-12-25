@@ -1,0 +1,167 @@
+{
+ "timeseries": {
+  "result": [
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualTotalRevenue"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualOperatingRevenue"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualNetIncome"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualGrossProfit"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualOperatingIncome"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualDilutedEPS"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualBasicEPS"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualTotalAssets"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualTotalLiabilitiesNetMinorityInterest"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualStockholdersEquity"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualCurrentAssets"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualCurrentLiabilities"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualLongTermDebt"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualOrdinarySharesNumber"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualRetainedEarnings"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "EMPTY.DE"
+     ],
+     "type": [
+      "annualOperatingCashFlow"
+     ]
+    }
+   }
+  ],
+  "error": null
+ }
+}

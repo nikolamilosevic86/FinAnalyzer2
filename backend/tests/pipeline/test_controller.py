@@ -216,3 +216,30 @@ async def test_progress_is_the_mean_of_stage_completion() -> None:
     assert controller.status().progress == pytest.approx(0.25)
     release.set()
     await _wait_for(controller, PipelineState.COMPLETED)
+
+
+async def test_pause_holds_every_concurrent_task_at_its_checkpoint() -> None:
+    ticks = {"a": 0, "b": 0}
+
+    async def worker(ctx: RunContext, key: str) -> None:
+        while ticks[key] < 40:
+            await ctx.checkpoint()
+            ticks[key] += 1
+            await asyncio.sleep(0.005)
+
+    async def runner(ctx: RunContext) -> None:
+        ctx.declare_stages(_STAGES)
+        await asyncio.gather(worker(ctx, "a"), worker(ctx, "b"))
+
+    controller = PipelineController(runner)
+    controller.start()
+    await asyncio.sleep(0.03)
+    controller.pause()
+    await _wait_for(controller, PipelineState.PAUSED)
+    await asyncio.sleep(0.03)
+    frozen = dict(ticks)
+    await asyncio.sleep(0.06)
+
+    assert ticks == frozen
+    controller.resume()
+    await _wait_for(controller, PipelineState.COMPLETED)

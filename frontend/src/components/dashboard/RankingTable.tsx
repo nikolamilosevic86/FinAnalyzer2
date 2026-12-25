@@ -1,7 +1,7 @@
 /**
  * RankingTable (P2.12, design §4.2): the ranked dashboard table.
  *
- * Sorted by score desc by default, sortable headers, ▲/▼ rank-change
+ * Sorted by score desc by default (unscored rows always last), sortable headers, ▲/▼ rank-change
  * arrows with numbers (never color-only), expandable rows showing the six
  * pillar mini-bars, N/A-with-reason for missing values.
  */
@@ -13,7 +13,17 @@ import {
 } from "@gravity-ui/icons";
 import { Button } from "@heroui/react";
 import { Fragment, useMemo, useState, type MouseEvent } from "react";
-import { PILLAR_KEYS, PILLAR_LABELS, type RankingRow } from "../../api/types";
+import {
+  PILLAR_KEYS,
+  PILLAR_LABELS,
+  isScoredRow,
+  type RankingRow,
+} from "../../api/types";
+import {
+  formatCurrency,
+  formatDeltaPercent,
+  formatIsoDate,
+} from "../../lib/format";
 import { ConfidenceBadge } from "./ConfidenceBadge";
 import { RiskBandChip } from "./RiskBandChip";
 import { ScoreBadge } from "./ScoreBadge";
@@ -47,6 +57,52 @@ function formatYield(value: number | null | undefined): string {
     return "N/A";
   }
   return `${(value * 100).toFixed(1)}%`;
+}
+
+/** Tooltip text naming the day a price refers to (N/A-safe). */
+function priceDateTitle(priceDate: string | null | undefined): string {
+  return priceDate
+    ? `Price as of ${formatIsoDate(priceDate, { dateStyle: "medium" })}`
+    : "Price date not available";
+}
+
+/** Latest close in the row's reporting currency; null → N/A (never 0). */
+function PriceCell({ row }: { row: RankingRow }) {
+  if (row.price === null || row.price === undefined) {
+    return (
+      <span className="text-muted" title="No price downloaded yet">
+        N/A
+      </span>
+    );
+  }
+  return (
+    <span title={priceDateTitle(row.priceDate)}>
+      {formatCurrency(row.price, row.currency)}
+    </span>
+  );
+}
+
+/** 1-day change as ▲/▼ plus a signed one-decimal percent; null → N/A. */
+function ChangeCell({ row }: { row: RankingRow }) {
+  const change = row.change1d;
+  if (change === null || change === undefined) {
+    return (
+      <span className="text-muted" title="1-day change not available">
+        N/A
+      </span>
+    );
+  }
+  const arrow = change > 0 ? "▲" : change < 0 ? "▼" : "●";
+  const tone =
+    change > 0 ? "text-success" : change < 0 ? "text-danger" : "text-muted";
+  return (
+    <span
+      className={`font-medium ${tone}`}
+      title={`1-day change · ${priceDateTitle(row.priceDate)}`}
+    >
+      {arrow} {formatDeltaPercent(change)}
+    </span>
+  );
 }
 
 /** Deterministic hue per ticker for the avatar tile. */
@@ -130,10 +186,16 @@ export function RankingTable({ rows, onOpenCompany }: RankingTableProps) {
   const sorted = useMemo(() => {
     const copy = [...rows];
     copy.sort((a, b) => {
-      const cmp =
-        sortKey === "score"
-          ? a.score - b.score
-          : String(a[sortKey]).localeCompare(String(b[sortKey]));
+      if (sortKey === "score") {
+        // Unscored rows always come last, in either direction.
+        if (a.score === null || b.score === null) {
+          if (a.score === b.score) return a.ticker.localeCompare(b.ticker);
+          return a.score === null ? 1 : -1;
+        }
+        const diff = a.score - b.score;
+        return sortDir === "asc" ? diff : -diff;
+      }
+      const cmp = String(a[sortKey]).localeCompare(String(b[sortKey]));
       return sortDir === "asc" ? cmp : -cmp;
     });
     return copy;
@@ -150,7 +212,7 @@ export function RankingTable({ rows, onOpenCompany }: RankingTableProps) {
 
   return (
     <div className="-mx-2 overflow-x-auto px-2">
-      <table className="fa-table min-w-[820px]">
+      <table className="fa-table min-w-[980px]">
         <thead>
           <tr>
             <th scope="col" className="w-14">
@@ -173,6 +235,12 @@ export function RankingTable({ rows, onOpenCompany }: RankingTableProps) {
                 sortDir={sortDir}
                 onSort={toggleSort}
               />
+            </th>
+            <th scope="col" className="text-right">
+              Price
+            </th>
+            <th scope="col" className="text-right">
+              1D
             </th>
             <th scope="col">
               <SortHeader
@@ -210,7 +278,7 @@ export function RankingTable({ rows, onOpenCompany }: RankingTableProps) {
                   className={`fa-row-hover transition-colors ${onOpenCompany ? "cursor-pointer" : ""} ${isOpen ? "[&>td]:bg-surface-secondary/60" : ""}`}
                 >
                   <td className="text-muted num text-xs font-medium">
-                    {row.rank}
+                    {row.rank ?? "—"}
                   </td>
                   <td>
                     <div className="flex items-center gap-3">
@@ -255,26 +323,38 @@ export function RankingTable({ rows, onOpenCompany }: RankingTableProps) {
                       </div>
                     )}
                   </td>
+                  <td className="num text-right">
+                    <PriceCell row={row} />
+                  </td>
+                  <td className="num text-right">
+                    <ChangeCell row={row} />
+                  </td>
                   <td>
                     <div className="flex items-center gap-3">
                       <ScoreBadge score={row.score} grade={row.grade} />
-                      <span
-                        className="bg-surface-tertiary hidden h-1.5 w-16 overflow-hidden rounded-full lg:block"
-                        aria-hidden="true"
-                      >
+                      {isScoredRow(row) && (
                         <span
-                          className="block h-full rounded-full"
-                          style={{
-                            width: `${Math.max(0, Math.min(100, row.score))}%`,
-                            background:
-                              GRADE_COLOR[row.grade] ?? "var(--accent)",
-                          }}
-                        />
-                      </span>
+                          className="bg-surface-tertiary hidden h-1.5 w-16 overflow-hidden rounded-full lg:block"
+                          aria-hidden="true"
+                        >
+                          <span
+                            className="block h-full rounded-full"
+                            style={{
+                              width: `${Math.max(0, Math.min(100, row.score))}%`,
+                              background:
+                                GRADE_COLOR[row.grade] ?? "var(--accent)",
+                            }}
+                          />
+                        </span>
+                      )}
                     </div>
                   </td>
                   <td>
-                    <ConfidenceBadge pillars={row.pillars} />
+                    {isScoredRow(row) ? (
+                      <ConfidenceBadge pillars={row.pillars} />
+                    ) : (
+                      <span className="text-muted text-xs">N/A</span>
+                    )}
                   </td>
                   <td>
                     <RiskBandChip
@@ -321,7 +401,7 @@ export function RankingTable({ rows, onOpenCompany }: RankingTableProps) {
                 </tr>
                 {isOpen && (
                   <tr>
-                    <td colSpan={9} className="bg-surface-secondary/40">
+                    <td colSpan={11} className="bg-surface-secondary/40">
                       <div
                         data-testid={`pillar-breakdown-${row.ticker}`}
                         className="grid grid-cols-2 gap-x-6 gap-y-3 py-1 sm:grid-cols-3 lg:grid-cols-6"

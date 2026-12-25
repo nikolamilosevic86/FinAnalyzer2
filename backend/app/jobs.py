@@ -42,12 +42,14 @@ def _finnhub() -> FinnhubProvider | None:
 
 
 def _price_chain() -> ProviderChain:
-    """The price-domain chain: yfinance first, Yahoo chart API fallback.
+    """The price-domain chain: Yahoo chart API first, yfinance fallback.
 
-    The chart endpoint needs no cookie/crumb, so it keeps prices flowing
-    when yfinance's session handshake is rate-limited (never single-sourced).
+    The chart endpoint needs no cookie/crumb and tolerates concurrent calls,
+    while yfinance's session handshake is frequently rate-limited and capped
+    at ~1.5 calls/s — so the fast endpoint leads and yfinance backs it up
+    (never single-sourced).
     """
-    return ProviderChain([YFinanceProvider(), YahooChartProvider()])
+    return ProviderChain([YahooChartProvider(), YFinanceProvider()])
 
 
 def _news_chain() -> ProviderChain:

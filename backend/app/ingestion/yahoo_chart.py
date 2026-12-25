@@ -33,8 +33,8 @@ _CHART_PATH = "/v8/finance/chart/{symbol}"
 # A plain browser UA is all query1's chart endpoint requires (no cookie/crumb).
 _USER_AGENT = "Mozilla/5.0"
 _TIMEOUT_SECONDS = 20.0
-# Conservative sustained rate for an unofficial endpoint (design §5.1.1).
-_CALLS_PER_SECOND = 2.0
+# Probed: 60+ concurrent calls return 200; stay well below that (design §5.1.1).
+_CALLS_PER_SECOND = 8.0
 _PRICE_RANGE = "1y"
 _FX_RANGE = "5d"
 _INTERVAL = "1d"

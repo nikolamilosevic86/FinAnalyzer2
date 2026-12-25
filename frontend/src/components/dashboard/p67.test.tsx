@@ -39,6 +39,11 @@ describe("OnboardingCallout", () => {
     expect(screen.getByRole("list").textContent).toContain("Refresh all data");
   });
 
+  it("tells users that results appear as each source finishes", () => {
+    renderWithClient(<OnboardingCallout />);
+    expect(screen.getByText(HELP.onboardingProgressive)).toBeInTheDocument();
+  });
+
   it("dismisses and persists across reloads", () => {
     renderWithClient(<OnboardingCallout />);
     fireEvent.click(screen.getByRole("button", { name: /dismiss/i }));
@@ -63,6 +68,8 @@ describe("HelpPage", () => {
     expect(headings).toContain("Watchlist and portfolio candidates");
     // The refresh pipeline is documented in plain language.
     expect(screen.getByText(HELP.pipeline)).toBeInTheDocument();
+    expect(screen.getByText(HELP.pipelineProgressive)).toBeInTheDocument();
+    expect(screen.getByText(HELP.priceChange)).toBeInTheDocument();
     expect(screen.getAllByText(/Refresh all data/).length).toBeGreaterThan(0);
     // The company-page guide covers the financial statements section.
     expect(screen.getByText(HELP.financials)).toBeInTheDocument();

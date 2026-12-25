@@ -45,7 +45,7 @@ _RSS_LANG = "en-US"
 _USER_AGENT = "Mozilla/5.0"
 _TIMEOUT_SECONDS = 20.0
 # Conservative sustained rate for unofficial endpoints (design §5.1.1).
-_CALLS_PER_SECOND = 1.0
+_CALLS_PER_SECOND = 3.0
 _NEWS_COUNT = 20
 _HTTP_OK = 200
 _HTTP_TOO_MANY_REQUESTS = 429

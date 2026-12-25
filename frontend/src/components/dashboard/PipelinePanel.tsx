@@ -42,6 +42,11 @@ function formatCount(done: number, total: number): string {
   return total > 0 ? `${done}/${total}` : String(done);
 }
 
+/** Whether a stage has ended (its failed count is final). */
+function isFinishedStage(status: StageStatus): boolean {
+  return status === "done" || status === "skipped" || status === "failed";
+}
+
 /**
  * Pipeline control panel. Renders nothing while the status is loading or
  * unavailable, so it never blocks or breaks the dashboard.
@@ -58,9 +63,17 @@ export function PipelinePanel() {
   const isTransitioning = state === "pausing" || state === "stopping";
   const percent = Math.round(Math.min(1, Math.max(0, status.progress)) * 100);
   const summary = LAST_RUN_SUMMARY[state];
+  // Stages run in parallel: list every running stage, and fall back to
+  // current_stage only when none is marked running.
+  const runningSummary = status.stages
+    .filter((stage) => stage.status === "running")
+    .map((stage) => `${stage.label} ${formatCount(stage.done, stage.total)}`)
+    .join(" · ");
   const currentLabel =
-    status.stages.find((stage) => stage.name === status.current_stage)?.label ??
-    status.current_stage;
+    runningSummary ||
+    (status.stages.find((stage) => stage.name === status.current_stage)
+      ?.label ??
+      status.current_stage);
 
   return (
     <Card
@@ -186,7 +199,7 @@ export function PipelinePanel() {
                   <span className="text-muted tabular-nums">
                     {formatCount(stage.done, stage.total)}
                   </span>
-                  {stage.failed > 0 && (
+                  {stage.failed > 0 && isFinishedStage(stage.status) && (
                     <span className="text-danger tabular-nums">
                       {stage.failed} failed
                     </span>

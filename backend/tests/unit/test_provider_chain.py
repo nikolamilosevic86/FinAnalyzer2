@@ -189,3 +189,15 @@ async def test_rate_limiter_allows_immediate_first_call() -> None:
     start = loop.time()
     await limiter.acquire()
     assert loop.time() - start < 0.1
+
+
+async def test_no_data_does_not_open_the_circuit_breaker() -> None:
+    """A provider that merely lacks coverage for tickers stays closed (not unhealthy)."""
+    primary = NoDataProvider()
+    fallback = WorkingProvider()
+    chain = ProviderChain([primary, fallback], failure_threshold=3)
+
+    for _ in range(10):
+        assert await chain.get_prices("SAP.DE") == {"close": 123.45}
+
+    assert chain.health_status("nodata") != "open"

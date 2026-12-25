@@ -273,7 +273,8 @@ class PipelineController:
     async def _checkpoint(self) -> None:
         if self._state is PipelineState.STOPPING:
             raise PipelineStopped
-        if self._state is PipelineState.PAUSING:
+        if self._state in (PipelineState.PAUSING, PipelineState.PAUSED):
+            # Every concurrent task parks here, not just the first to arrive.
             self._state = PipelineState.PAUSED
             await self._resume_event.wait()
             if self._state is PipelineState.STOPPING:

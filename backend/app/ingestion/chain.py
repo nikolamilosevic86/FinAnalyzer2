@@ -99,8 +99,10 @@ class ProviderChain:
                 method = getattr(provider, method_name)
                 result = await method(*args)
             except NoDataError:
-                # Domain not covered — treat like a failure for fallback.
-                self._record_failure(provider)
+                # "No coverage / unknown ticker" is an answer, not an outage:
+                # fall through to the next provider but leave the breaker alone,
+                # otherwise a provider that simply lacks EU coverage is tripped
+                # open and starved of the tickers it does cover.
                 last_error = NoDataError(f"{provider.name}: no data for {args}")
                 continue
             except ProviderError as exc:

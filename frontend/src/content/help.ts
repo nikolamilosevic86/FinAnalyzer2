@@ -15,14 +15,22 @@ export const HELP = {
     "Trailing twelve-month dividends divided by the current price, in the company's reporting currency. N/A means the company pays no dividend or the data is unavailable.",
   noScoringRunTitle: "No scoring run has been published yet.",
   noScoringRunBody:
-    'Press "Refresh all data" above to fetch prices, filings and news and build the first ranking. It can take tens of minutes; companies appear here as soon as results are ready. The nightly sync also fills this in automatically.',
+    'Press "Refresh all data" above to fetch prices, filings and news and build the first ranking. It can take tens of minutes; companies appear here as soon as their data is downloaded (prices first, scores later). The nightly sync also fills this in automatically.',
   noScoringRunCommand:
     'curl -X POST "http://localhost:8001/api/v1/admin/refresh?scope=scoring"',
   noScoringRunCommandHint: "Prefer the command line?",
   refreshAnalysis:
     "Starts a background scoring run: re-syncs prices and fundamentals, then recomputes every pillar score and the composite ranking. This takes several minutes for the full universe — the table updates when the run publishes. Model estimates, not advice.",
   pipeline:
-    "Refresh all data downloads the company universe, prices, financial statements and news, then recomputes sentiment and scores. It can take a long time (tens of minutes). The ranking fills in as results are published, so numbers shown during a run are provisional until it completes. Pause and Stop take effect after the current batch finishes, not instantly; Resume continues where it paused, while Stop ends the run early. Model estimates, not advice.",
+    "Refresh all data downloads the company universe, prices, financial statements and news, then recomputes sentiment and scores. It can take a long time (tens of minutes). Several sources download at the same time, and results appear on the dashboard as soon as each source finishes — prices usually show first and scores follow, so numbers shown during a run are provisional until it completes. Pause and Stop take effect after the current batch finishes, not instantly; Resume continues where it paused, while Stop ends the run early. Items that fail are retried at the end. Model estimates, not advice.",
+  pipelineProgressive:
+    'You do not have to wait for the whole run: each source shows up on the Dashboard as soon as it has been downloaded. Prices (with the latest close and 1-day change) usually appear first; scores follow once the analysis has run, and until then a company shows "N/A — Not scored yet". Figures can still change while a run is in progress.',
+  onboardingProgressive:
+    "Data appears as soon as each source finishes — prices first, scores later — so you can start browsing while a refresh is still running.",
+  unscoredNote: "Prices are in; scores appear as the analysis completes.",
+  notScoredYet: "Not scored yet",
+  priceChange:
+    "Price is the latest close in the company's reporting currency; 1D is the change from the previous close (▲ up, ▼ down). Hover a value to see the price date. N/A means no price has been downloaded yet.",
   emptyRankingPage: "No companies on this page.",
   rankChange:
     "Change in rank versus the previous published scoring run. ▲ means the company moved up; ▼ means it moved down.",

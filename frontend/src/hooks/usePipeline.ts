@@ -5,7 +5,9 @@
  * otherwise), exposes start/pause/resume/stop mutations that write the
  * returned status straight into the query cache, and invalidates the
  * ranking and company queries whenever new results were published or the
- * run ended — so the dashboard fills in without a manual reload.
+ * run ended. While a run is active the ranking is also refreshed whenever
+ * the stage progress advances, so downloaded data (e.g. prices) shows up
+ * without a manual reload.
  */
 import {
   useMutation,
@@ -35,6 +37,9 @@ const GENERIC_ACTION_ERROR =
 /** Query-key prefixes of server state that depends on the scoring run. */
 const RESULT_QUERY_PREFIXES = ["ranking", "company"] as const;
 
+/** Query-key prefixes refreshed while a run is still downloading data. */
+const RANKING_QUERY_PREFIXES = ["ranking"] as const;
+
 /**
  * Whether `next` carries newly published results compared with `prev`:
  * a higher published-run count, or a transition into a terminal state.
@@ -48,19 +53,54 @@ export function hasNewResults(
   return isTerminalState(next.state) && !isTerminalState(prev.state);
 }
 
-/** Invalidate the ranking and every company-prefixed query. */
-function invalidateResults(queryClient: QueryClient): void {
+/**
+ * Whether the overall stage progress (sum of items done across stages)
+ * changed since `prev` — i.e. new data may have been stored.
+ */
+export function hasStageProgress(
+  prev: PipelineStatus | undefined,
+  next: PipelineStatus,
+): boolean {
+  if (prev === undefined) return false;
+  const sum = (status: PipelineStatus): number =>
+    status.stages.reduce((total, stage) => total + stage.done, 0);
+  return sum(next) !== sum(prev);
+}
+
+/** Invalidate the queries whose key head matches one of the prefixes. */
+function invalidatePrefixes(
+  queryClient: QueryClient,
+  prefixes: readonly string[],
+): void {
   void queryClient.invalidateQueries({
     predicate: ({ queryKey }) => {
       const head = queryKey[0];
       return (
         typeof head === "string" &&
-        RESULT_QUERY_PREFIXES.some(
+        prefixes.some(
           (prefix) => head === prefix || head.startsWith(`${prefix}-`),
         )
       );
     },
   });
+}
+
+/**
+ * Refresh what the new status makes stale: everything once results were
+ * published (or the run ended), otherwise only the ranking while an
+ * active run advances — so downloaded data shows up as it arrives. At
+ * most one invalidation per status update.
+ */
+function invalidateForStatus(
+  queryClient: QueryClient,
+  prev: PipelineStatus | undefined,
+  next: PipelineStatus,
+): void {
+  if (hasNewResults(prev, next)) {
+    invalidatePrefixes(queryClient, RESULT_QUERY_PREFIXES);
+  } else if (isActiveState(next.state) && hasStageProgress(prev, next)) {
+    invalidatePrefixes(queryClient, RANKING_QUERY_PREFIXES);
+  }
 }
 
 /** Short user-facing text for a failed action (never raw exception text). */
@@ -96,7 +136,7 @@ export function usePipeline(): UsePipelineResult {
       const previous =
         queryClient.getQueryData<PipelineStatus>(PIPELINE_QUERY_KEY);
       const next = await fetchPipelineStatus();
-      if (hasNewResults(previous, next)) invalidateResults(queryClient);
+      invalidateForStatus(queryClient, previous, next);
       return next;
     },
     refetchInterval: (q) =>
@@ -109,7 +149,7 @@ export function usePipeline(): UsePipelineResult {
       const previous =
         queryClient.getQueryData<PipelineStatus>(PIPELINE_QUERY_KEY);
       queryClient.setQueryData(PIPELINE_QUERY_KEY, next);
-      if (hasNewResults(previous, next)) invalidateResults(queryClient);
+      invalidateForStatus(queryClient, previous, next);
     },
     onError: () => {
       // e.g. 409: the server state differs from what we showed — resync.

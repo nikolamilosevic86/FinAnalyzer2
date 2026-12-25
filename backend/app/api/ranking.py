@@ -10,16 +10,17 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.api.deps import get_db_session
-from app.db.models import Company, CompositeScore, Score
+from app.db.models import Company, CompositeScore, PriceDaily, Score
 from app.scoring.pipeline import risk_band
 
 router = APIRouter(prefix="/api/v1")
@@ -27,6 +28,9 @@ router = APIRouter(prefix="/api/v1")
 _DB_SESSION = Depends(get_db_session)
 # Bounded pagination (working agreement §2: page_size ≤ 200).
 _MAX_PAGE_SIZE = 200
+# Only recent bars are needed for the latest close and the 1-day change.
+_PRICE_LOOKBACK_DAYS = 30
+_PRICE_BARS = 2
 
 
 class RankingRow(BaseModel):
@@ -36,9 +40,19 @@ class RankingRow(BaseModel):
     name: str = Field(description="Company name")
     sector: str | None = Field(default=None, description="Sector")
     currency: str = Field(description="Reporting currency (§5.1.5)")
-    score: float = Field(description="Composite score 0–100")
-    grade: str = Field(description="Letter grade A–E")
-    rank: int = Field(description="Rank in this run")
+    score: float | None = Field(
+        default=None, description="Composite score 0–100; null = not scored yet"
+    )
+    grade: str | None = Field(default=None, description="Letter grade A–E; null = not scored yet")
+    rank: int | None = Field(default=None, description="Rank in this run; null = not scored yet")
+    scored: bool = Field(default=True, description="False when the company has prices but no score")
+    price: float | None = Field(
+        default=None, description="Latest close in the reporting currency; null = N/A"
+    )
+    change_1d: float | None = Field(
+        default=None, description="Latest close vs previous close, decimal fraction; null = N/A"
+    )
+    price_date: str | None = Field(default=None, description="ISO date of the latest close")
     rank_change: int | None = Field(
         default=None,
         description="▲/▼ vs previous published run (positive = improved); None = first run",
@@ -61,10 +75,11 @@ class RankingResponse(BaseModel):
 
     run_id: str = Field(description="The published scoring run")
     computed_at: str = Field(description="Run timestamp (ISO 8601)")
-    total: int = Field(description="Total rows across all pages")
+    total: int = Field(description="Total rows across all pages (scored + unscored if requested)")
+    scored_total: int = Field(default=0, description="Rows that carry a composite score")
     page: int = Field(description="Current page (1-based)")
     page_size: int = Field(description="Rows per page")
-    rows: list[RankingRow] = Field(description="The ranked rows")
+    rows: list[RankingRow] = Field(description="Scored rows by rank, then unscored by ticker")
 
 
 class UniverseRow(BaseModel):
@@ -197,6 +212,82 @@ async def _run_rows(
     ]
 
 
+async def _latest_prices(session: AsyncSession) -> dict[str, dict[str, Any]]:
+    """Ticker → latest close, previous-close change and date (recent bars only)."""
+    latest_date = await session.scalar(select(func.max(PriceDaily.date)))
+    if latest_date is None:
+        return {}
+    since = latest_date - timedelta(days=_PRICE_LOOKBACK_DAYS)
+    ranked = (
+        select(
+            PriceDaily.ticker.label("ticker"),
+            PriceDaily.date.label("date"),
+            PriceDaily.close.label("close"),
+            func.row_number()
+            .over(partition_by=PriceDaily.ticker, order_by=PriceDaily.date.desc())
+            .label("rn"),
+        )
+        .where(PriceDaily.date >= since)
+        .subquery()
+    )
+    rows = (
+        await session.execute(
+            select(ranked.c.ticker, ranked.c.date, ranked.c.close, ranked.c.rn).where(
+                ranked.c.rn <= _PRICE_BARS
+            )
+        )
+    ).all()
+    closes: dict[str, dict[int, tuple[Any, float]]] = {}
+    for ticker, day, close, rn in rows:
+        closes.setdefault(ticker, {})[int(rn)] = (day, float(close))
+    result: dict[str, dict[str, Any]] = {}
+    for ticker, bars in closes.items():
+        day, close = bars[1]
+        previous = bars.get(2)
+        change = (close / previous[1] - 1.0) if previous is not None and previous[1] > 0 else None
+        result[ticker] = {"price": close, "change_1d": change, "price_date": day.isoformat()}
+    return result
+
+
+async def _unscored_rows(
+    session: AsyncSession, scored: set[str], prices: dict[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Active companies with at least one stored price but no score, ordered by ticker."""
+    rows = (
+        await session.execute(
+            select(
+                Company.ticker,
+                Company.name,
+                Company.sector,
+                Company.currency,
+                Company.is_sp500,
+                Company.is_eurostoxx50,
+                Company.is_dax,
+            )
+            .where(Company.active.is_(True), Company.ticker.in_(list(prices)))
+            .order_by(Company.ticker)
+        )
+    ).all()
+    return [
+        {
+            "ticker": ticker,
+            "score": None,
+            "grade": None,
+            "rank": None,
+            "name": name,
+            "sector": sector,
+            "currency": currency,
+            "pillars": {},
+            "annualized_vol": None,
+            "dividend_yield": None,
+            "is_sp500": bool(is_sp500),
+            "is_europe": bool(is_eurostoxx50) or bool(is_dax),
+        }
+        for ticker, name, sector, currency, is_sp500, is_eurostoxx50, is_dax in rows
+        if ticker not in scored
+    ]
+
+
 def _apply_filters(
     rows: list[dict[str, Any]],
     *,
@@ -209,12 +300,20 @@ def _apply_filters(
     if sector is not None:
         filtered = [row for row in filtered if row["sector"] == sector]
     if min_score is not None:
-        filtered = [row for row in filtered if row["score"] >= min_score]
+        filtered = [
+            row for row in filtered if row["score"] is not None and row["score"] >= min_score
+        ]
     if universe == "sp500":
         filtered = [row for row in filtered if row["is_sp500"]]
     elif universe == "europe":
         filtered = [row for row in filtered if row["is_europe"]]
     return filtered
+
+
+def max_price_marker(prices: dict[str, dict[str, Any]]) -> str:
+    """A cheap fingerprint of the price snapshot (changes as new bars arrive)."""
+    latest = max((entry["price_date"] for entry in prices.values()), default="")
+    return f"{latest}:{len(prices)}"
 
 
 def _etag_for(run_id: str, count: int) -> str:
@@ -248,31 +347,54 @@ async def get_ranking(
     tickers: str | None = Query(
         default=None, description="Comma-separated explicit list (watchlist)"
     ),
+    include_unscored: bool = Query(
+        default=False,
+        description="Also list companies with prices but no score yet (after the scored rows)",
+    ),
 ) -> RankingResponse:
-    """The ranked dashboard for the latest published run (design §7.2)."""
+    """The ranked dashboard for the latest published run (design §7.2).
+
+    With ``include_unscored`` the response also lists companies that already have
+    prices but no score yet (after the scored rows), so freshly downloaded data
+    shows up while the analysis is still running.
+    """
     run_id = await _latest_run(session)
-    if run_id is None:
+    if run_id is None and not include_unscored:
         return RankingResponse(
             run_id="", computed_at="", total=0, page=page, page_size=page_size, rows=[]
         )
 
     explicit = [t.strip().upper() for t in tickers.split(",") if t.strip()] if tickers else None
-    all_rows = await _run_rows(session, run_id, tickers=explicit)
-    filtered = _apply_filters(all_rows, sector=sector, min_score=min_score, universe=universe)
+    scored_rows = await _run_rows(session, run_id, tickers=explicit) if run_id else []
+    prices = await _latest_prices(session)
+    all_rows = _apply_filters(scored_rows, sector=sector, min_score=min_score, universe=universe)
+    scored_total = len(all_rows)
+    if include_unscored:
+        extra = await _unscored_rows(session, {row["ticker"] for row in scored_rows}, prices)
+        if explicit is not None:
+            extra = [row for row in extra if row["ticker"] in explicit]
+        extra = _apply_filters(extra, sector=sector, min_score=None, universe=universe)
+        if min_score is None:
+            all_rows = all_rows + extra
 
-    total = len(filtered)
+    total = len(all_rows)
     start = (page - 1) * page_size
-    page_rows = filtered[start : start + page_size]
+    page_rows = all_rows[start : start + page_size]
 
-    computed_at = await session.scalar(
-        select(CompositeScore.computed_at).where(CompositeScore.run_id == run_id).limit(1)
+    computed_at = (
+        await session.scalar(
+            select(CompositeScore.computed_at).where(CompositeScore.run_id == run_id).limit(1)
+        )
+        if run_id
+        else None
     )
-    previous_ranks = await _previous_run_ranks(session, exclude_run_id=run_id)
-    response.headers["ETag"] = _etag_for(run_id, total)
+    previous_ranks = await _previous_run_ranks(session, exclude_run_id=run_id) if run_id else {}
+    response.headers["ETag"] = _etag_for(f"{run_id}:{max_price_marker(prices)}", total)
     return RankingResponse(
-        run_id=run_id,
+        run_id=run_id or "",
         computed_at=computed_at.isoformat() if computed_at else "",
         total=total,
+        scored_total=scored_total,
         page=page,
         page_size=page_size,
         rows=[
@@ -284,11 +406,19 @@ async def get_ranking(
                 score=row["score"],
                 grade=row["grade"],
                 rank=row["rank"],
-                rank_change=_rank_delta(previous_ranks.get(row["ticker"]), row["rank"]),
+                scored=row["score"] is not None,
+                rank_change=(
+                    _rank_delta(previous_ranks.get(row["ticker"]), row["rank"])
+                    if row["rank"] is not None
+                    else None
+                ),
                 pillars=row["pillars"],
                 risk_band=risk_band(row["annualized_vol"]),
                 annualized_vol=row["annualized_vol"],
                 dividend_yield=row["dividend_yield"],
+                price=prices.get(row["ticker"], {}).get("price"),
+                change_1d=prices.get(row["ticker"], {}).get("change_1d"),
+                price_date=prices.get(row["ticker"], {}).get("price_date"),
             )
             for row in page_rows
         ],

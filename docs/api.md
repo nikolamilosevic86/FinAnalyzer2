@@ -17,7 +17,7 @@ All endpoints live under `/api/v1` (except health). Interactive OpenAPI docs are
 | Method | Path | Description |
 |---|---|---|
 | GET | `/universe?index=sp500\|europe\|all&tickers=A,B,C` | Tickers + metadata; `tickers=` filters to an explicit list (powers the watchlist universe) |
-| GET | `/ranking?universe=sp500\|europe\|all&sector=&min_score=&tickers=&page=&page_size=` | Ranked rows (score, grade, pillars, `rank_change`, `risk_band`, `annualized_vol`, `dividend_yield` — null = N/A). `universe` filters on the company index flags. Pagination + filtering server-side; ETag caching |
+| GET | `/ranking?universe=sp500\|europe\|all&sector=&min_score=&tickers=&include_unscored=&page=&page_size=` | Ranked rows (score, grade, pillars, `rank_change`, `risk_band`, `annualized_vol`, `dividend_yield`, `price`, `change_1d`, `price_date`, `scored` — null = N/A). With `include_unscored=true`, companies that have prices but no score yet follow the scored rows (`score`/`grade`/`rank` null), and `scored_total` counts the scored ones. `universe` filters on the company index flags. Pagination + filtering server-side; ETag caching |
 
 ### Company
 

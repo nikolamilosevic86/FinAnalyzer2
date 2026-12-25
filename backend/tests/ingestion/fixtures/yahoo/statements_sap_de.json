@@ -1,0 +1,505 @@
+{
+ "timeseries": {
+  "result": [
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualTotalRevenue"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualOperatingRevenue"
+     ]
+    },
+    "timestamp": [
+     1703980800,
+     1735603200
+    ],
+    "annualOperatingRevenue": [
+     {
+      "dataId": 20001,
+      "asOfDate": "2023-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 34721000000.0,
+       "fmt": "34.72B"
+      }
+     },
+     {
+      "dataId": 20001,
+      "asOfDate": "2024-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 34177000000.0,
+       "fmt": "34.18B"
+      }
+     }
+    ]
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualNetIncome"
+     ]
+    },
+    "timestamp": [
+     1703980800,
+     1735603200
+    ],
+    "annualNetIncome": [
+     {
+      "dataId": 20002,
+      "asOfDate": "2023-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 2098000000.0,
+       "fmt": "2.10B"
+      }
+     },
+     {
+      "dataId": 20002,
+      "asOfDate": "2024-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 3200000000.0,
+       "fmt": "3.20B"
+      }
+     }
+    ]
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualGrossProfit"
+     ]
+    },
+    "timestamp": [
+     1703980800,
+     1735603200
+    ],
+    "annualGrossProfit": [
+     {
+      "dataId": 20003,
+      "asOfDate": "2023-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 25000000000.0,
+       "fmt": "25.00B"
+      }
+     },
+     {
+      "dataId": 20003,
+      "asOfDate": "2024-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 26000000000.0,
+       "fmt": "26.00B"
+      }
+     }
+    ]
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualOperatingIncome"
+     ]
+    },
+    "timestamp": [
+     1703980800,
+     1735603200
+    ],
+    "annualOperatingIncome": [
+     {
+      "dataId": 20004,
+      "asOfDate": "2023-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 5600000000.0,
+       "fmt": "5.60B"
+      }
+     },
+     {
+      "dataId": 20004,
+      "asOfDate": "2024-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 6400000000.0,
+       "fmt": "6.40B"
+      }
+     }
+    ]
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualDilutedEPS"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualBasicEPS"
+     ]
+    }
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualTotalAssets"
+     ]
+    },
+    "timestamp": [
+     1703980800,
+     1735603200
+    ],
+    "annualTotalAssets": [
+     {
+      "dataId": 20007,
+      "asOfDate": "2023-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 69000000000.0,
+       "fmt": "69.00B"
+      }
+     },
+     {
+      "dataId": 20007,
+      "asOfDate": "2024-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 74237000000.0,
+       "fmt": "74.24B"
+      }
+     }
+    ]
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualTotalLiabilitiesNetMinorityInterest"
+     ]
+    },
+    "timestamp": [
+     1703980800,
+     1735603200
+    ],
+    "annualTotalLiabilitiesNetMinorityInterest": [
+     {
+      "dataId": 20008,
+      "asOfDate": "2023-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 31000000000.0,
+       "fmt": "31.00B"
+      }
+     },
+     {
+      "dataId": 20008,
+      "asOfDate": "2024-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 33000000000.0,
+       "fmt": "33.00B"
+      }
+     }
+    ]
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualStockholdersEquity"
+     ]
+    },
+    "timestamp": [
+     1703980800,
+     1735603200
+    ],
+    "annualStockholdersEquity": [
+     {
+      "dataId": 20009,
+      "asOfDate": "2023-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 37000000000.0,
+       "fmt": "37.00B"
+      }
+     },
+     {
+      "dataId": 20009,
+      "asOfDate": "2024-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 41000000000.0,
+       "fmt": "41.00B"
+      }
+     }
+    ]
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualCurrentAssets"
+     ]
+    },
+    "timestamp": [
+     1703980800,
+     1735603200
+    ],
+    "annualCurrentAssets": [
+     {
+      "dataId": 20010,
+      "asOfDate": "2023-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 19000000000.0,
+       "fmt": "19.00B"
+      }
+     },
+     {
+      "dataId": 20010,
+      "asOfDate": "2024-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 21000000000.0,
+       "fmt": "21.00B"
+      }
+     }
+    ]
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualCurrentLiabilities"
+     ]
+    },
+    "timestamp": [
+     1703980800,
+     1735603200
+    ],
+    "annualCurrentLiabilities": [
+     {
+      "dataId": 20011,
+      "asOfDate": "2023-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 15000000000.0,
+       "fmt": "15.00B"
+      }
+     },
+     {
+      "dataId": 20011,
+      "asOfDate": "2024-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 16000000000.0,
+       "fmt": "16.00B"
+      }
+     }
+    ]
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualLongTermDebt"
+     ]
+    },
+    "timestamp": [
+     1703980800,
+     1735603200
+    ],
+    "annualLongTermDebt": [
+     {
+      "dataId": 20012,
+      "asOfDate": "2023-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 6000000000.0,
+       "fmt": "6.00B"
+      }
+     },
+     {
+      "dataId": 20012,
+      "asOfDate": "2024-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 5500000000.0,
+       "fmt": "5.50B"
+      }
+     }
+    ]
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualOrdinarySharesNumber"
+     ]
+    },
+    "timestamp": [
+     1703980800,
+     1735603200
+    ],
+    "annualOrdinarySharesNumber": [
+     {
+      "dataId": 20013,
+      "asOfDate": "2023-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 1170000000.0,
+       "fmt": "1.17B"
+      }
+     },
+     {
+      "dataId": 20013,
+      "asOfDate": "2024-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 1170000000.0,
+       "fmt": "1.17B"
+      }
+     }
+    ]
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualRetainedEarnings"
+     ]
+    },
+    "timestamp": [
+     1703980800,
+     1735603200
+    ],
+    "annualRetainedEarnings": [
+     {
+      "dataId": 20014,
+      "asOfDate": "2023-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 22000000000.0,
+       "fmt": "22.00B"
+      }
+     },
+     {
+      "dataId": 20014,
+      "asOfDate": "2024-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 25000000000.0,
+       "fmt": "25.00B"
+      }
+     }
+    ]
+   },
+   {
+    "meta": {
+     "symbol": [
+      "SAP.DE"
+     ],
+     "type": [
+      "annualOperatingCashFlow"
+     ]
+    },
+    "timestamp": [
+     1703980800,
+     1735603200
+    ],
+    "annualOperatingCashFlow": [
+     {
+      "dataId": 20015,
+      "asOfDate": "2023-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 6100000000.0,
+       "fmt": "6.10B"
+      }
+     },
+     {
+      "dataId": 20015,
+      "asOfDate": "2024-12-31",
+      "periodType": "12M",
+      "currencyCode": "EUR",
+      "reportedValue": {
+       "raw": 7000000000.0,
+       "fmt": "7.00B"
+      }
+     }
+    ]
+   }
+  ],
+  "error": null
+ }
+}

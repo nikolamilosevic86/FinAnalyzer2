@@ -9,6 +9,7 @@ come from the ``companyfacts`` API, aggregated into annual rows per
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from typing import Any
 
@@ -111,7 +112,8 @@ class EdgarProvider(DataProvider):
         if response.status_code != 200:
             raise ProviderError(f"edgar: HTTP {response.status_code} for {path}")
         try:
-            return response.json()
+            # companyfacts payloads are several MB: parse off the event loop.
+            return await asyncio.to_thread(response.json)
         except ValueError as exc:
             raise ProviderError(f"edgar: invalid JSON for {path}") from exc
 
@@ -195,32 +197,8 @@ class EdgarProvider(DataProvider):
         if not facts:
             raise NoDataError(f"edgar: no facts for {ticker}")
 
-        # (period, concept) → latest annual observation.
-        latest: dict[tuple[str, str], dict[str, Any]] = {}
-        for concept, concept_data in facts.items():
-            if concept not in _CONCEPT_STMT_TYPES or not isinstance(concept_data, dict):
-                continue
-            for unit_observations in concept_data.get("units", {}).values():
-                for obs in unit_observations:
-                    if not _is_annual_observation(obs):
-                        continue
-                    key = (f"FY{obs['end'][:_PERIOD_YEAR_CHARS]}", concept)
-                    prior = latest.get(key)
-                    if prior is None or _recency(obs) > _recency(prior):
-                        latest[key] = obs
-
-        periods = sorted({period for period, _ in latest}, reverse=True)[:_MAX_FISCAL_YEARS]
-        rows: list[dict[str, Any]] = []
-        for period in periods:
-            by_type: dict[str, dict[str, dict[str, Any]]] = {}
-            for (obs_period, concept), obs in latest.items():
-                if obs_period == period:
-                    by_type.setdefault(_CONCEPT_STMT_TYPES[concept], {})[concept] = obs
-            for stmt_type in sorted(by_type):
-                rows.append(_statement_row(ticker, period, stmt_type, by_type[stmt_type]))
-        if not rows:
-            raise NoDataError(f"edgar: no mapped annual statement concepts for {ticker}")
-        return rows
+        # Aggregation walks every XBRL observation (MBs of JSON): keep it off the loop.
+        return await asyncio.to_thread(_aggregate_statements, ticker, facts)
 
     async def _cik_for(self, ticker: str) -> str:
         """Resolve a ticker to its zero-padded CIK via the cached ticker file.
@@ -244,6 +222,40 @@ class EdgarProvider(DataProvider):
         if cik is None:
             raise NoDataError(f"edgar: unknown ticker {ticker}")
         return cik
+
+
+def _aggregate_statements(ticker: str, facts: dict[str, Any]) -> list[dict[str, Any]]:
+    """Aggregate us-gaap ``facts`` into annual statement rows (pure CPU work).
+
+    Raises:
+        NoDataError: No mapped annual concept was found.
+    """
+    # (period, concept) → latest annual observation.
+    latest: dict[tuple[str, str], dict[str, Any]] = {}
+    for concept, concept_data in facts.items():
+        if concept not in _CONCEPT_STMT_TYPES or not isinstance(concept_data, dict):
+            continue
+        for unit_observations in concept_data.get("units", {}).values():
+            for obs in unit_observations:
+                if not _is_annual_observation(obs):
+                    continue
+                key = (f"FY{obs['end'][:_PERIOD_YEAR_CHARS]}", concept)
+                prior = latest.get(key)
+                if prior is None or _recency(obs) > _recency(prior):
+                    latest[key] = obs
+
+    periods = sorted({period for period, _ in latest}, reverse=True)[:_MAX_FISCAL_YEARS]
+    rows: list[dict[str, Any]] = []
+    for period in periods:
+        by_type: dict[str, dict[str, dict[str, Any]]] = {}
+        for (obs_period, concept), obs in latest.items():
+            if obs_period == period:
+                by_type.setdefault(_CONCEPT_STMT_TYPES[concept], {})[concept] = obs
+        for stmt_type in sorted(by_type):
+            rows.append(_statement_row(ticker, period, stmt_type, by_type[stmt_type]))
+    if not rows:
+        raise NoDataError(f"edgar: no mapped annual statement concepts for {ticker}")
+    return rows
 
 
 def _is_annual_observation(obs: Any) -> bool:

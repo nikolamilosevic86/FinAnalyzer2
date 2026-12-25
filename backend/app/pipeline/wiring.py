@@ -11,11 +11,10 @@ from app.db.models import Company
 from app.db.session import get_session_factory
 from app.ingestion.edgar import EdgarProvider
 from app.ingestion.yahoo_chart import YahooChartProvider
-from app.ingestion.yfinance import YFinanceProvider
+from app.ingestion.yahoo_statements import YahooStatementsProvider
 from app.jobs import (
     _news_chain,
     _price_chain,
-    _StatementSourceAdapter,
     scoring_run_job,
     sentiment_scoring_job,
 )
@@ -44,10 +43,8 @@ async def build_default_runner() -> Callable[[RunContext], Awaitable[None]]:
     deps = PipelineDeps(
         seed_universe=seed,
         price_provider=_price_chain(),
-        statement_sources=[
-            _StatementSourceAdapter(EdgarProvider()),
-            _StatementSourceAdapter(YFinanceProvider()),
-        ],
+        us_statement_provider=EdgarProvider(),
+        eu_statement_provider=YahooStatementsProvider(),
         dividends_provider=YahooChartProvider(),
         news_provider=_news_chain(),
         sentiment_job=sentiment_scoring_job,

@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from app.db.models import Company
-from app.ingestion.base import NoDataError
+from app.ingestion.base import NoDataError, ProviderError
 from app.pipeline.controller import PipelineController, PipelineState, PipelineStatus
 from app.pipeline.runner import PipelineDeps, make_runner
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,13 +86,34 @@ class Recorder:
 
 
 class FakeStatements:
-    """Statement source with no rows (every ticker 'fails' gracefully)."""
+    """Statement provider with canned outcomes; records every ticker it was asked for."""
 
-    name = "fake-edgar"
-    rank = 0
+    def __init__(self, name: str, outcomes: dict[str, Any] | None = None) -> None:
+        self.name = name
+        self.calls: list[str] = []
+        self._outcomes = outcomes or {}
 
     async def get_statements(self, ticker: str) -> list[dict[str, Any]]:
-        raise NoDataError("none")
+        self.calls.append(ticker)
+        outcome = self._outcomes.get(ticker)
+        if isinstance(outcome, list) and outcome and isinstance(outcome[0], Exception):
+            error = outcome.pop(0)  # fail once, then fall through (transient)
+            raise error
+        if outcome is None:
+            raise NoDataError("none")
+        return outcome
+
+
+def _stmt_rows(ticker: str) -> list[dict[str, Any]]:
+    return [
+        {
+            "ticker": ticker,
+            "period": "FY2025",
+            "period_end": "2025-12-31",
+            "stmt_type": "income",
+            "values": {"Revenues": 100.0},
+        }
+    ]
 
 
 class FakeDividends:
@@ -104,12 +125,14 @@ def _deps(recorder: Recorder, prices: FakePrices, news: FakeNews, **over: Any) -
     base: dict[str, Any] = {
         "seed_universe": recorder.seed,
         "price_provider": prices,
-        "statement_sources": [FakeStatements()],
+        "us_statement_provider": FakeStatements("edgar"),
+        "eu_statement_provider": FakeStatements("yahoo_statements"),
         "dividends_provider": FakeDividends(),
         "news_provider": news,
         "sentiment_job": recorder.sentiment,
         "scoring_job": recorder.scoring,
         "batch_size": 2,
+        "base_delay": 0.0,
     }
     base.update(over)
     return PipelineDeps(**base)
@@ -225,7 +248,7 @@ async def test_sentiment_loops_until_queue_is_drained(db_session: AsyncSession) 
 
     status = await _run_to_end(controller)
 
-    assert recorder.sentiment_calls == 3
+    assert recorder.sentiment_calls >= 3  # one drain per news batch, each until empty
     assert _stage(status, "sentiment").done == 620
 
 
@@ -264,3 +287,113 @@ async def test_prices_are_fetched_in_batches(db_session: AsyncSession, batch_siz
     status = await _run_to_end(controller)
 
     assert _stage(status, "prices").done == 5
+
+
+async def test_prices_and_news_download_concurrently(db_session: AsyncSession) -> None:
+    """Independent stages overlap: each waits for the other, so a sequential run would hang."""
+    prices_started = asyncio.Event()
+    news_started = asyncio.Event()
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+    original_prices, original_news = prices.get_prices, news.get_news
+
+    async def gated_prices(ticker: str) -> list[dict[str, Any]]:
+        prices_started.set()
+        await asyncio.wait_for(news_started.wait(), timeout=5)
+        return await original_prices(ticker)
+
+    async def gated_news(ticker: str, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        news_started.set()
+        await asyncio.wait_for(prices_started.wait(), timeout=5)
+        return await original_news(ticker, *args, **kwargs)
+
+    prices.get_prices = gated_prices  # type: ignore[method-assign]
+    news.get_news = gated_news  # type: ignore[method-assign]
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news))
+    )
+
+    status = await _run_to_end(controller)
+
+    assert status.state is PipelineState.COMPLETED
+
+
+async def test_transient_price_failure_is_retried_not_counted_failed(
+    db_session: AsyncSession,
+) -> None:
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+    original = prices.get_prices
+    attempts: dict[str, int] = {}
+
+    async def flaky(ticker: str) -> list[dict[str, Any]]:
+        attempts[ticker] = attempts.get(ticker, 0) + 1
+        if ticker == "AAA" and attempts[ticker] == 1:
+            raise ProviderError("timeout")
+        return await original(ticker)
+
+    prices.get_prices = flaky  # type: ignore[method-assign]
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news))
+    )
+
+    status = await _run_to_end(controller)
+
+    assert attempts["AAA"] == 2
+    assert _stage(status, "prices").failed == 1  # only BAD (no data) is a real failure
+
+
+async def test_us_statements_fall_back_to_yahoo_when_edgar_has_none(
+    db_session: AsyncSession,
+) -> None:
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+    edgar = FakeStatements("edgar", {"AAA": _stmt_rows("AAA")})
+    yahoo = FakeStatements("yahoo_statements", {"BBB": _stmt_rows("BBB")})
+    deps = _deps(recorder, prices, news, us_statement_provider=edgar, eu_statement_provider=yahoo)
+    controller = PipelineController(make_runner(_factory(db_session), deps))
+
+    status = await _run_to_end(controller)
+    stage = _stage(status, "statements")
+
+    assert sorted(edgar.calls) == ["AAA", "BAD", "BBB", "DDD", "EEE"]
+    assert sorted(yahoo.calls) == ["BAD", "BBB", "DDD", "EEE"]  # only EDGAR's misses
+    assert (stage.done, stage.failed) == (5, 3)  # BAD, DDD, EEE have no statements anywhere
+
+
+async def test_eu_tickers_use_the_yahoo_statements_provider_only(
+    db_session: AsyncSession,
+) -> None:
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+    edgar = FakeStatements("edgar", {"AAA": _stmt_rows("AAA")})
+    yahoo = FakeStatements("yahoo_statements", {"DDD": _stmt_rows("DDD")})
+    deps = _deps(
+        recorder,
+        prices,
+        news,
+        us_statement_provider=edgar,
+        eu_statement_provider=yahoo,
+        eu_tickers={"DDD"},
+    )
+    controller = PipelineController(make_runner(_factory(db_session), deps))
+
+    await _run_to_end(controller)
+
+    assert "DDD" not in edgar.calls
+    assert "DDD" in yahoo.calls
+
+
+async def test_a_crashing_stage_is_marked_failed_and_the_run_continues(
+    db_session: AsyncSession,
+) -> None:
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+
+    async def broken(session: AsyncSession) -> dict[str, Any]:
+        raise RuntimeError("model exploded")
+
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news, sentiment_job=broken))
+    )
+
+    status = await _run_to_end(controller)
+
+    assert status.state is PipelineState.COMPLETED
+    assert _stage(status, "sentiment").status == "failed"
+    assert _stage(status, "scoring").status == "done"

@@ -138,11 +138,11 @@ def test_scoring_run_scheduled_after_nightly_syncs() -> None:
 
 
 def test_price_chain_falls_back_to_yahoo_chart() -> None:
-    """Prices are never single-sourced (docs/data-sources.md): yfinance → chart API."""
+    """Prices are never single-sourced: crumb-free chart API first, yfinance fallback."""
     from app.jobs import _price_chain
 
     names = [provider.name for provider in _price_chain()._providers]
-    assert names == ["yfinance", "yahoo_chart"]
+    assert names == ["yahoo_chart", "yfinance"]
 
 
 def test_derived_fundamentals_scheduled_between_price_sync_and_scoring() -> None:
