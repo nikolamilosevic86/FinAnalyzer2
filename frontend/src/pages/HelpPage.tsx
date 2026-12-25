@@ -139,6 +139,7 @@ export function HelpPage() {
         </Section>
 
         <Section title="Refreshing the data">
+          <p>{HELP.universeScope}</p>
           <p>{HELP.pipeline}</p>
           <p>{HELP.pipelineProgressive}</p>
           <p>{HELP.priceChange}</p>

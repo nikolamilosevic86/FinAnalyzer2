@@ -30,6 +30,7 @@ import { HowToRead } from "../components/charts/HowToRead";
 import { PanelErrorCard } from "../components/errors/PanelErrorCard";
 import { MlPanel } from "../components/dashboard/MlPanel";
 import { PipelinePanel } from "../components/dashboard/PipelinePanel";
+import { UniverseScopePanel } from "../components/dashboard/UniverseScopePanel";
 import { DashboardInsights } from "../components/dashboard/DashboardInsights";
 import { RankingTable } from "../components/dashboard/RankingTable";
 import { exportRankingCsvDownload } from "../components/dashboard/csv";
@@ -49,10 +50,11 @@ const VISIBLE_COLUMNS = [
   "dividendYield",
 ] as const;
 
-type Universe = "sp500" | "europe" | "all";
+type Universe = "sp500" | "nasdaq100" | "europe" | "all";
 
 const UNIVERSES = [
   { value: "sp500", label: "S&P 500" },
+  { value: "nasdaq100", label: "Nasdaq-100" },
   { value: "europe", label: "Europe" },
   { value: "all", label: "All" },
 ] as const;
@@ -196,6 +198,7 @@ export function DashboardPage({
   // install can start the pipeline from the empty state.
   const pipelinePanel = filterActive ? null : (
     <>
+      <UniverseScopePanel />
       <PipelinePanel />
       <MlPanel />
     </>

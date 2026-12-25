@@ -54,6 +54,7 @@ from app.ml.features import (
 from app.ml.infer import InferenceError, PredictionOutput, predict_batch
 from app.ml.registry import AUC_GATE, ModelArtifact, should_register
 from app.ml.train import FoldMetrics, FoldResult, TrainError, build_labels, walk_forward_train
+from app.universe import load_scope, scope_filter
 
 logger = get_logger(__name__)
 
@@ -477,10 +478,10 @@ def _run_pipeline(
 
 
 async def _load_histories(session: AsyncSession) -> list[TickerHistory]:
-    """Active universe with stored prices and annual statements."""
+    """Companies of the analysis scope with stored prices and annual statements."""
     companies = (
         await session.execute(
-            select(Company.ticker, Company.sector).where(Company.active.is_(True))
+            select(Company.ticker, Company.sector).where(scope_filter(await load_scope(session)))
         )
     ).all()
     statements = await _load_statements(session)

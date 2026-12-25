@@ -17,7 +17,7 @@ export interface RankingParams {
   pageSize?: number;
   sector?: string;
   minScore?: number;
-  universe?: "sp500" | "europe" | "all";
+  universe?: "sp500" | "nasdaq100" | "europe" | "all";
   tickers?: string;
   /** Also return companies that have prices but no score yet. */
   includeUnscored?: boolean;

@@ -45,6 +45,26 @@ class StubEdgar(EdgarProvider):
         ]
 
 
+@pytest.fixture(autouse=True)
+def _no_live_nasdaq100(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests that do not inject a Nasdaq-100 source must never hit Wikipedia."""
+    monkeypatch.setattr("app.seeds.universe.WikipediaNasdaq100Source", lambda: FailingNasdaq100())
+
+
+class StubNasdaq100:
+    """Nasdaq-100 constituent source returning a fixed member list."""
+
+    async def get_constituents(self) -> list[dict[str, Any]]:
+        return [{"ticker": "NVDA"}, {"ticker": "AAPL"}]
+
+
+class FailingNasdaq100:
+    """Nasdaq-100 source whose upstream pages are unusable."""
+
+    async def get_constituents(self) -> list[dict[str, Any]]:
+        raise ProviderError("wikipedia: no usable Nasdaq-100 list")
+
+
 class StubSP500:
     """S&P 500 constituent source returning a fixed member list."""
 
@@ -362,3 +382,44 @@ async def test_otc_and_unlisted_tickers_excluded_from_seed(
     assert {"NVDA", "BRK-B", "EXAM"} <= tickers
     assert "EXOTC" not in tickers
     assert "EXNUL" not in tickers
+
+
+async def test_nasdaq100_members_flagged_and_others_cleared(db_session: AsyncSession) -> None:
+    """Members get ``is_nasdaq100``; a name that left the index is cleared."""
+    db_session.add(Company(ticker="MSFT", name="Microsoft", currency="USD", is_nasdaq100=True))
+    await db_session.commit()
+
+    await seed_universe(
+        db_session,
+        edgar=StubEdgar(),
+        european=StubEuropean(),
+        sp500=StubSP500(),
+        nasdaq100=StubNasdaq100(),
+    )
+
+    flags = {
+        row.ticker: row.is_nasdaq100
+        for row in (await db_session.execute(select(Company))).scalars()
+    }
+    assert flags["NVDA"] is True and flags["AAPL"] is True
+    assert flags["MSFT"] is False
+
+
+async def test_nasdaq100_source_failure_keeps_existing_flags(db_session: AsyncSession) -> None:
+    """An unavailable list must neither wipe nor invent Nasdaq-100 membership."""
+    db_session.add(Company(ticker="MSFT", name="Microsoft", currency="USD", is_nasdaq100=True))
+    await db_session.commit()
+
+    await seed_universe(
+        db_session,
+        edgar=StubEdgar(),
+        european=StubEuropean(),
+        sp500=StubSP500(),
+        nasdaq100=FailingNasdaq100(),
+    )
+    msft = await db_session.get(Company, "MSFT")
+    nvda = await db_session.get(Company, "NVDA")
+
+    assert msft is not None and nvda is not None
+    assert msft.is_nasdaq100 is True
+    assert nvda.is_nasdaq100 is False

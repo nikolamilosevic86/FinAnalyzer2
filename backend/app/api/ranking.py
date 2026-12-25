@@ -159,6 +159,7 @@ async def _run_rows(
             company_alias.is_sp500,
             company_alias.is_eurostoxx50,
             company_alias.is_dax,
+            company_alias.is_nasdaq100,
         )
         .join(company_alias, company_alias.ticker == CompositeScore.ticker)
         .where(
@@ -193,6 +194,7 @@ async def _run_rows(
             "annualized_vol": float(vol) if vol is not None else None,
             "dividend_yield": float(dividend) if dividend is not None else None,
             "is_sp500": bool(is_sp500),
+            "is_nasdaq100": bool(is_nasdaq100),
             "is_europe": bool(is_eurostoxx50) or bool(is_dax),
         }
         for (
@@ -208,6 +210,7 @@ async def _run_rows(
             is_sp500,
             is_eurostoxx50,
             is_dax,
+            is_nasdaq100,
         ) in rows
     ]
 
@@ -263,6 +266,7 @@ async def _unscored_rows(
                 Company.is_sp500,
                 Company.is_eurostoxx50,
                 Company.is_dax,
+                Company.is_nasdaq100,
             )
             .where(Company.active.is_(True), Company.ticker.in_(list(prices)))
             .order_by(Company.ticker)
@@ -281,9 +285,19 @@ async def _unscored_rows(
             "annualized_vol": None,
             "dividend_yield": None,
             "is_sp500": bool(is_sp500),
+            "is_nasdaq100": bool(is_nasdaq100),
             "is_europe": bool(is_eurostoxx50) or bool(is_dax),
         }
-        for ticker, name, sector, currency, is_sp500, is_eurostoxx50, is_dax in rows
+        for (
+            ticker,
+            name,
+            sector,
+            currency,
+            is_sp500,
+            is_eurostoxx50,
+            is_dax,
+            is_nasdaq100,
+        ) in rows
         if ticker not in scored
     ]
 
@@ -293,7 +307,7 @@ def _apply_filters(
     *,
     sector: str | None,
     min_score: float | None,
-    universe: Literal["sp500", "europe", "all"] | None,
+    universe: Literal["sp500", "nasdaq100", "europe", "all"] | None,
 ) -> list[dict[str, Any]]:
     """Server-side filters over the run rows."""
     filtered = rows
@@ -305,6 +319,8 @@ def _apply_filters(
         ]
     if universe == "sp500":
         filtered = [row for row in filtered if row["is_sp500"]]
+    elif universe == "nasdaq100":
+        filtered = [row for row in filtered if row["is_nasdaq100"]]
     elif universe == "europe":
         filtered = [row for row in filtered if row["is_europe"]]
     return filtered
@@ -341,7 +357,7 @@ async def get_ranking(
     min_score: float | None = Query(
         default=None, ge=0, le=100, description="Minimum composite score"
     ),
-    universe: Literal["sp500", "europe", "all"] | None = Query(
+    universe: Literal["sp500", "nasdaq100", "europe", "all"] | None = Query(
         default=None, description="Universe filter"
     ),
     tickers: str | None = Query(

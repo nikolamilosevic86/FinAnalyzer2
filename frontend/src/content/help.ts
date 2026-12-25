@@ -34,6 +34,8 @@ export const HELP = {
   emptyRankingPage: "No companies on this page.",
   rankChange:
     "Change in rank versus the previous published scoring run. ▲ means the company moved up; ▼ means it moved down.",
+  universeScope:
+    "The core universe is every member of the S&P 500, Nasdaq-100, Euro Stoxx 50 and DAX (a few hundred companies) — fast to refresh and the default. Turn this on to analyse every screened US listing plus the European names (10,000+ companies); the first refresh then takes hours, and most small companies have thin data, so many will show N/A. Scores are model estimates, not advice. The choice applies to Refresh all data, scoring and the ML model.",
   mlPanel:
     "The ML pillar is a statistical model that looks at past financial and price data and estimates, historically, how likely a stock was to beat the market over the following year. Initialize downloads about 10 years of prices and statements, trains the model and tests it on years it has not seen. You can skip this: the ML pillar then shows N/A and the other pillars still work. Model estimates, not advice.",
   mlEmptyState:

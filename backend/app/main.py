@@ -20,6 +20,7 @@ from app.api import (
     portfolio_router,
     ranking_router,
     sentiment_router,
+    universe_scope_router,
 )
 from app.api.company_financials import router as company_financials_router
 from app.core.config import Settings, get_settings
@@ -92,6 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(admin_router)
     app.include_router(pipeline_router)
     app.include_router(ml_router)
+    app.include_router(universe_scope_router)
     app.include_router(ranking_router)
     app.include_router(sentiment_router)
     app.include_router(company_router)

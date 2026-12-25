@@ -7,7 +7,7 @@ This guide explains how to use FinAnalyzer 2: what each screen shows, how to rea
 ## 1. Getting started (5 steps)
 
 1. **Open the dashboard** — the ranked list of companies loads, sorted by composite score (highest first).
-2. **Pick a universe** — S&P 500 (default), All US, Europe (Euro Stoxx 50 + DAX), or your Watchlist.
+2. **Pick a universe** — S&P 500 (default), Nasdaq-100, Europe (Euro Stoxx 50 + DAX), All, or your Watchlist. The switch **Analyse the full universe** above the refresh button decides how many companies are downloaded and scored: ~590 index members by default, or every listed company (10,000+, hours) when on.
 3. **Scan and filter** — filter by sector, industry, market cap, or minimum score; sort any column.
 4. **Open a company** — click any row for the full company dashboard.
 5. **Build a portfolio** — from the dashboard header, run the Portfolio Builder wizard.

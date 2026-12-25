@@ -14,8 +14,10 @@ import pytest
 from app.ingestion.base import ProviderError
 from app.seeds.universe import (
     WikipediaEuropeanSource,
+    WikipediaNasdaq100Source,
     WikipediaSP500Source,
     _parse_constituents,
+    _parse_nasdaq100,
     _parse_sp500,
 )
 
@@ -197,6 +199,66 @@ def test_sp500_source_raises_when_nothing_parses() -> None:
         return httpx.Response(200, text="<html><body>maintenance</body></html>")
 
     source = WikipediaSP500Source(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    import asyncio
+
+    with pytest.raises(ProviderError):
+        asyncio.run(source.get_constituents())
+
+
+def _nasdaq_html(symbols: list[str]) -> str:
+    """A constituents table shaped like the German Nasdaq-100 page (Symbol first)."""
+    rows = "".join(f"<tr><td>{s}</td><td>Name {i}</td></tr>" for i, s in enumerate(symbols))
+    return (
+        '<table class="wikitable"><tr><th>Jahr</th><th>Schlussstand</th></tr>'
+        "<tr><td>1985</td><td>132</td></tr></table>"
+        f'<table class="wikitable"><tr><th>Symbol</th><th>Name</th></tr>{rows}</table>'
+    )
+
+
+_NASDAQ_SYMBOLS = [f"AB{chr(65 + i // 26)}{chr(65 + i % 26)}" for i in range(90)]
+
+
+def test_parse_nasdaq100_reads_the_symbol_column_and_splits_share_classes() -> None:
+    """Dual share classes ("GOOG, GOOGL") yield one row each; other tables are ignored."""
+    html = _nasdaq_html(["AAPL", "GOOG, GOOGL", "BRK.B", "MSFT[1]"])
+
+    tickers = [row["ticker"] for row in _parse_nasdaq100(html)]
+
+    assert tickers == ["AAPL", "GOOG", "GOOGL", "BRK-B", "MSFT"]
+
+
+def test_nasdaq100_source_tries_the_next_page_when_one_is_unusable() -> None:
+    """A page with too few rows (layout change) is skipped, not trusted."""
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.host)
+        if request.url.host.startswith("de."):
+            return httpx.Response(200, text=_nasdaq_html(["AAPL", "MSFT"]))
+        return httpx.Response(200, text=_nasdaq_html(_NASDAQ_SYMBOLS))
+
+    source = WikipediaNasdaq100Source(
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+
+    import asyncio
+
+    rows = asyncio.run(source.get_constituents())
+
+    assert len(rows) == len(_NASDAQ_SYMBOLS)
+    assert calls[0].startswith("de.") and calls[1].startswith("es.")
+
+
+def test_nasdaq100_source_raises_when_no_page_is_usable() -> None:
+    """Fail closed: an implausibly short list must never replace the membership flags."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=_nasdaq_html(["AAPL"]))
+
+    source = WikipediaNasdaq100Source(
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
 
     import asyncio
 

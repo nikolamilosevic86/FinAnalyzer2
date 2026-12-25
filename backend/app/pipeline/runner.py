@@ -41,6 +41,7 @@ from app.sync.fundamentals import sync_statements
 from app.sync.news import sync_news
 from app.sync.prefetch import CachedSource, fetch_with_retry, is_transient, prefetch
 from app.sync.prices import sync_prices
+from app.universe import load_scope, scope_filter, scope_tickers
 
 logger = get_logger(__name__)
 
@@ -137,33 +138,30 @@ class _Shared:
             return await work(session)
 
 
-def _is_core_company() -> Any:
-    return Company.active.is_(True) & (
-        Company.is_sp500.is_(True) | Company.is_eurostoxx50.is_(True) | Company.is_dax.is_(True)
-    )
-
-
 def _batches(items: list[str], size: int) -> list[list[str]]:
     return [items[i : i + size] for i in range(0, len(items), size)]
 
 
-async def _core_tickers(shared: _Shared) -> list[str]:
+async def _scope_tickers(shared: _Shared) -> list[str]:
+    """Tickers of the user's analysis scope (core index members, or every active company)."""
+
     async def work(session: AsyncSession) -> list[str]:
-        rows = await session.execute(select(Company.ticker).where(_is_core_company()))
-        return sorted(rows.scalars())
+        return await scope_tickers(session, await load_scope(session))
 
     result: list[str] = await shared.with_session(work)
     return result
 
 
-async def _core_count(shared: _Shared) -> int:
-    async def work(session: AsyncSession) -> int:
-        count = await session.execute(
-            select(func.count()).select_from(Company).where(_is_core_company())
-        )
-        return int(count.scalar_one())
+async def _needs_seed(shared: _Shared) -> bool:
+    """True when no index member exists yet (the universe was never seeded)."""
 
-    result: int = await shared.with_session(work)
+    async def work(session: AsyncSession) -> bool:
+        core = await session.scalar(
+            select(func.count()).select_from(Company).where(scope_filter("core"))
+        )
+        return not core
+
+    result: bool = await shared.with_session(work)
     return result
 
 
@@ -540,7 +538,7 @@ def make_runner(
 
         ctx.begin_stage("universe")
         ctx.set_message("Checking the company universe…")
-        if await _core_count(shared) == 0:
+        if await _needs_seed(shared):
             ctx.set_message("Building the company universe (first run)…")
             await shared.with_session(deps.seed_universe)
             ctx.finish_stage("universe")
@@ -548,7 +546,7 @@ def make_runner(
             ctx.skip_stage("universe")
         await ctx.checkpoint()
 
-        tickers = await _core_tickers(shared)
+        tickers = await _scope_tickers(shared)
         shared.eu = await _europe_tickers(shared)
         shared.deep = await _deep_history_tickers(shared)
         # One ordering for every lane keeps batch i comparable across lanes

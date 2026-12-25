@@ -82,7 +82,11 @@ async def _seed_universe(
         ticker = f"T{n:02d}"
         session.add(
             Company(
-                ticker=ticker, name=ticker, sector="Tech" if n % 2 else "Health", currency="USD"
+                ticker=ticker,
+                name=ticker,
+                sector="Tech" if n % 2 else "Health",
+                currency="USD",
+                is_sp500=True,
             )
         )
         pes: dict[int, float] = {}
@@ -297,3 +301,34 @@ async def test_ml_job_skip_keeps_previous_outputs(db_session: AsyncSession) -> N
     await ml_scoring_job(db_session, as_of=date(2026, 12, 24), n_estimators=_N_ESTIMATORS)
 
     assert await _count_outputs(db_session) >= 30
+
+
+async def test_ml_training_covers_only_the_selected_scope(db_session: AsyncSession) -> None:
+    from app.db.models import Company
+    from app.ml.job import _load_histories
+    from app.universe import save_scope
+
+    await _seed_universe(db_session)
+    db_session.add(Company(ticker="OUTSIDER", name="Outside every index", currency="USD"))
+    await db_session.commit()
+    outsider_prices = [
+        PriceDaily(
+            ticker="OUTSIDER",
+            date=date(2025, 1, 2),
+            open=10,
+            high=10,
+            low=10,
+            close=10,
+            adj_close=10,
+            volume=1,
+        )
+    ]
+    db_session.add_all(outsider_prices)
+    await db_session.commit()
+
+    core = {h.ticker for h in await _load_histories(db_session)}
+    await save_scope(db_session, "full")
+    full = {h.ticker for h in await _load_histories(db_session)}
+
+    assert "OUTSIDER" not in core
+    assert "OUTSIDER" in full

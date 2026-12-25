@@ -10,6 +10,7 @@ from app.api.pipeline import router as pipeline_router
 from app.api.portfolio import router as portfolio_router
 from app.api.ranking import router as ranking_router
 from app.api.sentiment import router as sentiment_router
+from app.api.universe_scope import router as universe_scope_router
 
 __all__ = [
     "admin_router",
@@ -22,4 +23,5 @@ __all__ = [
     "portfolio_router",
     "ranking_router",
     "sentiment_router",
+    "universe_scope_router",
 ]

@@ -399,3 +399,23 @@ def test_include_unscored_respects_universe_and_tickers_filters(
 
     assert europe.json()["rows"] == []
     assert [row["ticker"] for row in listed.json()["rows"]] == ["NEW"]
+
+
+def test_universe_filter_nasdaq100_lists_only_members(
+    client: TestClient, db_session: AsyncSession
+) -> None:
+    import asyncio
+
+    asyncio.run(_seed_and_score(db_session))
+
+    async def flag() -> None:
+        aapl = await db_session.get(Company, "AAPL")
+        assert aapl is not None
+        aapl.is_nasdaq100 = True
+        await db_session.commit()
+
+    asyncio.run(flag())
+
+    rows = client.get("/api/v1/ranking?universe=nasdaq100").json()["rows"]
+
+    assert [row["ticker"] for row in rows] == ["AAPL"]

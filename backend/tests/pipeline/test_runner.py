@@ -724,3 +724,42 @@ async def test_ml_below_gate_is_a_finished_stage_with_a_message(db_session: Asyn
 
     assert _stage(status, "ml").status == "done"
     assert status.state is PipelineState.COMPLETED
+
+
+async def _mixed_universe(session: AsyncSession) -> None:
+    session.add_all(
+        [
+            Company(ticker="IDX", name="Index member", currency="USD", is_sp500=True),
+            Company(ticker="NDX", name="Nasdaq member", currency="USD", is_nasdaq100=True),
+            Company(ticker="MICRO", name="Outside every index", currency="USD"),
+        ]
+    )
+    await session.commit()
+
+
+async def test_core_scope_downloads_only_index_members(db_session: AsyncSession) -> None:
+    await _mixed_universe(db_session)
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news))
+    )
+
+    status = await _run_to_end(controller)
+
+    assert status.state is PipelineState.COMPLETED
+    assert sorted(prices.calls) == ["IDX", "NDX"]
+
+
+async def test_full_scope_downloads_every_active_company(db_session: AsyncSession) -> None:
+    from app.universe import save_scope
+
+    await _mixed_universe(db_session)
+    await save_scope(db_session, "full")
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+    controller = PipelineController(
+        make_runner(_factory(db_session), _deps(recorder, prices, news))
+    )
+
+    await _run_to_end(controller)
+
+    assert sorted(prices.calls) == ["IDX", "MICRO", "NDX"]

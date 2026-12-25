@@ -32,6 +32,7 @@ from app.sync.domains import (
 from app.sync.fundamentals import StatementSource, sync_fundamentals, sync_statements
 from app.sync.news import sync_news
 from app.sync.prices import sync_prices
+from app.universe import load_scope, scope_tickers
 
 _BASE_FX_PAIRS = ["EURUSD", "GBPUSD", "CHFUSD", "SEKUSD"]
 
@@ -76,10 +77,8 @@ def _analyst_chain() -> ProviderChain:
 
 
 async def _active_tickers(session: AsyncSession) -> list[str]:
-    """All active tickers in the universe."""
-    return list(
-        (await session.execute(select(Company.ticker).where(Company.active.is_(True)))).scalars()
-    )
+    """Tickers of the user's analysis scope (core index members unless set to full)."""
+    return await scope_tickers(session, await load_scope(session))
 
 
 async def _eu_tickers(session: AsyncSession) -> set[str]:
