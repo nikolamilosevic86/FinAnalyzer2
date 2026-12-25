@@ -483,7 +483,8 @@ async def test_a_failing_batch_write_fails_only_that_batch_not_the_lane(
     assert status.state is PipelineState.COMPLETED
     assert stage.status == "done"
     assert stage.done == 5
-    assert stage.failed >= 2  # the whole first batch (2 tickers) is counted failed
+    # The failed batch is retried at the end of the lane; only BAD (no data) stays failed.
+    assert stage.failed == 1
 
 
 class FakeQuotes:
@@ -925,3 +926,29 @@ async def test_full_refresh_does_not_reseed_for_missing_entry_dates(
     )
 
     assert recorder.seed_calls == 0
+
+
+async def test_a_batch_whose_write_failed_is_retried_at_the_end_of_the_lane(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.pipeline import runner as runner_module
+
+    original = runner_module.sync_prices
+    calls = {"n": 0}
+
+    async def flaky_sync(*args: Any, **kwargs: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("deadlock detected")
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(runner_module, "sync_prices", flaky_sync)
+    recorder, prices, news = Recorder(), FakePrices(), FakeNews()
+
+    status = await _run_to_end(
+        PipelineController(make_runner(_factory(db_session), _deps(recorder, prices, news)))
+    )
+    stage = _stage(status, "prices")
+
+    assert stage.status == "done"
+    assert stage.failed == 1  # only BAD (no data); the failed batch was recovered

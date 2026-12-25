@@ -20,13 +20,14 @@ import asyncio
 import os
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db_session
 from app.core.logging import get_logger
-from app.ingestion.chain import ProviderChain
+from app.db.models import ProviderHealth
 from app.ingestion.contract import ContractResult, ContractSuite
 from app.ingestion.edgar import EdgarProvider
 from app.ingestion.finnhub import FinnhubProvider
@@ -123,45 +124,32 @@ class RefreshResponse(BaseModel):
     status: str = Field(default="started", description="Trigger status")
 
 
-def _provider_chain() -> ProviderChain:
-    """The default provider chain (mirrors app.jobs wiring)."""
-    import os
-
-    providers: list[Any] = []
-    key = os.environ.get("FINNHUB_API_KEY", "")
-    if key:
-        providers.append(FinnhubProvider(api_key=key))
-    providers.append(YFinanceProvider())
-    return ProviderChain(providers)
+# Provider → claimed domains (§5.1). Status comes from ``provider_health``.
+_PROVIDER_DOMAINS: dict[str, list[str]] = {
+    "edgar": ["universe", "statements"],
+    "finnhub": ["news", "analyst_data", "insider_tx", "calendar", "peers"],
+    "yfinance": ["prices", "fundamentals", "news", "statements", "fx_rates"],
+}
+# Worst-first ordering when a provider has several probed domains.
+_STATUS_SEVERITY = {"open": 3, "degraded": 2, "healthy": 1, "unknown": 0}
 
 
-def _registered_providers() -> list[ProviderStatus]:
-    """The provider registry with claimed domains (§5.1)."""
+async def _registered_providers(session: AsyncSession) -> list[ProviderStatus]:
+    """Registered providers with their persisted health (worst domain wins).
+
+    The status is written by the 15-minute canary probe (``provider_health``); a
+    provider that was never probed is ``unknown``.
+    """
+    rows = (await session.execute(select(ProviderHealth.provider, ProviderHealth.status))).all()
+    worst: dict[str, str] = {}
+    for provider, status in rows:
+        current = worst.get(provider, "unknown")
+        if _STATUS_SEVERITY.get(status, 0) > _STATUS_SEVERITY.get(current, 0):
+            worst[provider] = status
     return [
-        ProviderStatus(
-            name="edgar",
-            domains=["universe", "statements"],
-            status="unknown",
-        ),
-        ProviderStatus(
-            name="finnhub",
-            domains=["news", "analyst_data", "insider_tx", "calendar", "peers"],
-            status="unknown",
-        ),
-        ProviderStatus(
-            name="yfinance",
-            domains=["prices", "fundamentals", "news", "statements", "fx_rates"],
-            status="unknown",
-        ),
+        ProviderStatus(name=name, domains=domains, status=worst.get(name, "unknown"))
+        for name, domains in _PROVIDER_DOMAINS.items()
     ]
-
-
-def _chain_status(chain: ProviderChain, provider_name: str) -> str:
-    """Health status of one provider; ``unknown`` when not in the chain."""
-    try:
-        return chain.health_status(provider_name)
-    except KeyError:
-        return "unknown"
 
 
 # Mounted under /api/v1 like every other router — the frontend proxy only
@@ -181,9 +169,14 @@ async def _run_job_in_background(job_name: str) -> None:
             logger.error("admin_refresh_job_failed", job=job_name, error=str(exc))
 
 
+def _job_is_running(job_name: str) -> bool:
+    """Whether an admin-triggered run of ``job_name`` is still in flight."""
+    return any(task.get_name() == job_name and not task.done() for task in _RUNNING_JOBS)
+
+
 def _start_job(job_name: str) -> None:
     """Start ``job_name`` as a background task (audited in ``refresh_log``)."""
-    task = asyncio.get_running_loop().create_task(_run_job_in_background(job_name))
+    task = asyncio.get_running_loop().create_task(_run_job_in_background(job_name), name=job_name)
     _RUNNING_JOBS.add(task)
     task.add_done_callback(_RUNNING_JOBS.discard)
 
@@ -202,6 +195,8 @@ async def trigger_refresh(scope: RefreshScope) -> RefreshResponse:
         Acknowledgement with the scope and the started job name.
     """
     job_name = _SCOPE_JOBS[scope]
+    if _job_is_running(job_name):
+        raise HTTPException(status_code=409, detail=f"{job_name} is already running")
     _start_job(job_name)
     logger.info("admin_refresh_triggered", scope=scope, job=job_name)
     return RefreshResponse(scope=scope, job=job_name)
@@ -220,10 +215,9 @@ async def admin_health(session: AsyncSession = _DB_SESSION) -> HealthResponse:
         )
         for entry in freshness
     ]
-    chain = _provider_chain()
     providers = [
-        {"name": status.name, "status": _chain_status(chain, status.name)}
-        for status in _registered_providers()
+        {"name": status.name, "status": status.status}
+        for status in await _registered_providers(session)
     ]
     worst = "ok"
     if any(entry.level == "red" for entry in entries):
@@ -232,9 +226,9 @@ async def admin_health(session: AsyncSession = _DB_SESSION) -> HealthResponse:
 
 
 @router.get("/providers", response_model=ProvidersResponse)
-async def list_providers() -> ProvidersResponse:
-    """Per-provider/domain status (design §7.2, §5.1.2)."""
-    return ProvidersResponse(providers=_registered_providers())
+async def list_providers(session: AsyncSession = _DB_SESSION) -> ProvidersResponse:
+    """Per-provider/domain status from the canary probes (design §7.2, §5.1.2)."""
+    return ProvidersResponse(providers=await _registered_providers(session))
 
 
 async def run_provider_suite(provider_name: str) -> list[dict[str, Any]]:

@@ -192,8 +192,8 @@ describe("NewsPanel", () => {
     });
     // The sr-only table exposes the underlying points (queried inside
     // the table — the chart's axis ticks also render the dates).
-    const table = screen.getByText(/2026-12-20/, { selector: "td" });
-    expect(table).toBeTruthy();
+    const cell = screen.getByText(/2026-12-20/, { selector: "td button" });
+    expect(cell.closest("table")).toBeTruthy();
   });
 
   it("clicking a day filters the news feed with a clearable filter", async () => {
@@ -202,8 +202,12 @@ describe("NewsPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("news-item-n1")).toBeTruthy();
     });
-    // Click the 2026-12-20 day row in the data-table fallback.
-    fireEvent.click(screen.getByTestId("day-2026-12-20"));
+    // Keyboard/screen-reader path: a real button per day in the data-table fallback.
+    const dayButton = screen.getByRole("button", {
+      name: /show news from 2026-12-20/i,
+    });
+    expect(dayButton.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(dayButton);
     await waitFor(() => {
       expect(screen.queryByTestId("news-item-n1")).toBeNull();
       expect(screen.getByTestId("news-item-n3")).toBeTruthy();

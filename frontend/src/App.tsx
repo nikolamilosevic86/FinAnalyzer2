@@ -117,6 +117,7 @@ export default function App() {
   const [selectedTicker, setSelectedTicker] = useState<string | null>(() =>
     readCompanyFromUrl(),
   );
+  const [compareTickers, setCompareTickers] = useState<string[]>([]);
   const [watchlistTickers, setWatchlistTickers] = useState<string[]>(() =>
     loadWatchlist(),
   );
@@ -202,7 +203,15 @@ export default function App() {
         </div>
 
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
-          <RouteErrorBoundary ticker={selectedTicker ?? ""}>
+          <RouteErrorBoundary
+            // A new page or company gets a fresh boundary (no sticky error state).
+            key={`${active}:${selectedTicker ?? ""}`}
+            ticker={selectedTicker ?? ""}
+            onBack={() => {
+              setActive("Dashboard");
+              closeCompany();
+            }}
+          >
             {selectedTicker === null && active === "Dashboard" && (
               <div className="mb-6">
                 <OnboardingCallout />
@@ -221,12 +230,22 @@ export default function App() {
                     Back to dashboard
                   </Button>
                 </div>
-                <CompanyPage ticker={selectedTicker} />
+                <CompanyPage
+                  ticker={selectedTicker}
+                  onCompare={(tickers) => {
+                    setCompareTickers(tickers);
+                    closeCompany();
+                    setActive("Compare");
+                  }}
+                />
               </div>
             ) : active === "Dashboard" ? (
               <DashboardPage onOpenCompany={openCompany} />
             ) : active === "Compare" ? (
-              <ComparePage />
+              <ComparePage
+                key={compareTickers.join(",")}
+                initialTickers={compareTickers}
+              />
             ) : active === "Portfolio" ? (
               <PortfolioPage />
             ) : active === "Help" ? (

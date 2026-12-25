@@ -245,3 +245,40 @@ def test_optimization_under_5s_for_n50() -> None:
     )
     elapsed = time.perf_counter() - start
     assert elapsed < 5.0, f"optimization took {elapsed:.2f}s at N=50"
+
+
+def test_min_vol_point_is_the_lowest_volatility_point_on_the_frontier() -> None:
+    """High-return names are the volatile ones: the min-vol point must not chase return."""
+    mu = np.linspace(0.15, 0.03, 10)
+    vols = np.linspace(0.45, 0.10, 10)
+    cov = np.diag(vols**2)
+    result = optimize_portfolio(
+        mu=mu,
+        cov=cov,
+        tickers=[f"T{i}" for i in range(10)],
+        sectors=[None] * 10,
+        params=OptimizerParams(n_assets=10, max_weight=0.25, include_frontier=True),
+    )
+    assert result.frontier is not None
+    points = {point.kind: point for point in result.frontier}
+
+    # Over the same selected names, nothing on the frontier may be less volatile.
+    assert points["min_vol"].exp_vol <= min(p.exp_vol for p in result.frontier) + 1e-9
+    assert points["min_vol"].exp_vol < points["user"].exp_vol
+
+
+def test_dropping_small_names_stops_before_the_weight_cap_becomes_infeasible() -> None:
+    """10 names × 11% cap: dropping one leaves 9 × 11% < 100%, so keep the small name."""
+    mu = np.array([0.10] * 9 + [-0.30])
+    cov = np.eye(10) * 0.04
+    result = optimize_portfolio(
+        mu=mu,
+        cov=cov,
+        tickers=[f"T{i}" for i in range(10)],
+        sectors=[None] * 10,
+        params=OptimizerParams(n_assets=10, max_weight=0.11, min_weight=0.02),
+    )
+
+    assert sum(result.weights.values()) == pytest.approx(1.0)
+    assert max(result.weights.values()) <= 0.11 + 1e-6
+    assert result.dropped == []

@@ -51,7 +51,10 @@ describe("watchlist persistence", () => {
     expect(loadWatchlist()).toEqual([]);
     window.localStorage.setItem("finanalyzer2.watchlist", "not json");
     expect(loadWatchlist()).toEqual([]);
-    window.localStorage.setItem("finanalyzer2.watchlist", JSON.stringify("not an array"));
+    window.localStorage.setItem(
+      "finanalyzer2.watchlist",
+      JSON.stringify("not an array"),
+    );
     expect(loadWatchlist()).toEqual([]);
   });
 });
@@ -71,9 +74,27 @@ const COMPARE: CompareResponse = {
       composite: { score: 72.5, grade: "B", rank: 1, rank_change: null },
       pillars: { value: 80 },
       metrics: [
-        { metric: "pe_ratio", value: 20.0, group_median: 20.0, delta: 0, reason: null },
-        { metric: "pb_ratio", value: 40.0, group_median: 10.0, delta: 30, reason: null },
-        { metric: "ps_ratio", value: null, group_median: null, delta: null, reason: "not provided" },
+        {
+          metric: "pe_ratio",
+          value: 20.0,
+          group_median: 20.0,
+          delta: 0,
+          reason: null,
+        },
+        {
+          metric: "pb_ratio",
+          value: 40.0,
+          group_median: 10.0,
+          delta: 30,
+          reason: null,
+        },
+        {
+          metric: "ps_ratio",
+          value: null,
+          group_median: null,
+          delta: null,
+          reason: "not provided",
+        },
       ],
     },
     {
@@ -84,9 +105,27 @@ const COMPARE: CompareResponse = {
       composite: { score: 66.0, grade: "C", rank: 2, rank_change: null },
       pillars: { value: 70 },
       metrics: [
-        { metric: "pe_ratio", value: 30.0, group_median: 20.0, delta: 10, reason: null },
-        { metric: "pb_ratio", value: 10.0, group_median: 10.0, delta: 0, reason: null },
-        { metric: "ps_ratio", value: 12.0, group_median: 12.0, delta: 0, reason: null },
+        {
+          metric: "pe_ratio",
+          value: 30.0,
+          group_median: 20.0,
+          delta: 10,
+          reason: null,
+        },
+        {
+          metric: "pb_ratio",
+          value: 10.0,
+          group_median: 10.0,
+          delta: 0,
+          reason: null,
+        },
+        {
+          metric: "ps_ratio",
+          value: 12.0,
+          group_median: 12.0,
+          delta: 0,
+          reason: null,
+        },
       ],
     },
     {
@@ -97,16 +136,36 @@ const COMPARE: CompareResponse = {
       composite: { score: 53.3, grade: "C", rank: 3, rank_change: null },
       pillars: { value: 60 },
       metrics: [
-        { metric: "pe_ratio", value: 10.0, group_median: 20.0, delta: -10, reason: null },
-        { metric: "pb_ratio", value: 6.0, group_median: 10.0, delta: -4, reason: null },
-        { metric: "ps_ratio", value: 6.0, group_median: 12.0, delta: -6, reason: null },
+        {
+          metric: "pe_ratio",
+          value: 10.0,
+          group_median: 20.0,
+          delta: -10,
+          reason: null,
+        },
+        {
+          metric: "pb_ratio",
+          value: 6.0,
+          group_median: 10.0,
+          delta: -4,
+          reason: null,
+        },
+        {
+          metric: "ps_ratio",
+          value: 6.0,
+          group_median: 12.0,
+          delta: -6,
+          reason: null,
+        },
       ],
     },
   ],
 };
 
 function renderWithClient(ui: ReactElement): void {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 
@@ -121,7 +180,9 @@ describe("ComparePage", () => {
       vi.fn((input: RequestInfo | URL) => {
         const url = String(input);
         if (url.includes("/compare")) {
-          return Promise.resolve(new Response(JSON.stringify(COMPARE), { status: 200 }));
+          return Promise.resolve(
+            new Response(JSON.stringify(COMPARE), { status: 200 }),
+          );
         }
         return Promise.resolve(new Response("{}", { status: 404 }));
       }),

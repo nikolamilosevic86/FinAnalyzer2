@@ -117,7 +117,8 @@ export function DashboardPage({
   const { data, isLoading, error, refetch } = useRanking({
     page,
     pageSize: 50,
-    universe,
+    // The watchlist spans every index; the (hidden) universe selector must not filter it.
+    universe: filterActive ? "all" : universe,
     includeUnscored: true,
     ...(filterActive ? { tickers: tickerFilter.join(",") } : {}),
     enabled: !(filterActive && tickerFilter.length === 0),

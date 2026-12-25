@@ -74,7 +74,7 @@ export const HELP = {
   financials:
     "Annual figures from SEC 10-K filings, in the company's reporting currency. Margins are shares of revenue; ROE is net income ÷ shareholders' equity. Historical, not a forecast.",
   intrinsicValue:
-    "Graham's revised formula V = EPS × (8.5 + 2g) × 4.4 / Y estimates intrinsic value from trailing earnings, capped growth (−5% to +15%), and the AAA bond yield. The margin of safety is (V − price) / V: positive means the model estimates the price is below intrinsic value. A rule-of-thumb estimate, not advice.",
+    "Graham's revised formula V = EPS × (8.5 + 2g) × 4.4 / Y estimates intrinsic value from trailing earnings, expected growth g (capped to −5% to +15%; no free growth estimate is available yet, so g = 0 is used for every company), and the AAA bond yield (never below Graham's 4.4% baseline). The margin of safety is (V − price) / V: positive means the model estimates the price is below intrinsic value. A rule-of-thumb estimate, not advice.",
   scoreBreakdown:
     "Each pillar shows its normalized 0–100 score, its weight in the composite, and the raw inputs behind it. Expand a pillar to see exactly which numbers produced the score — nothing is hidden.",
   analystDistribution:
@@ -99,4 +99,51 @@ export const HELP = {
     "How the holdings' returns move together, from −1 (opposite) to +1 (identical). Lower correlations between holdings mean better diversification. Based on the last year of daily returns; correlations change over time.",
   pillarRadar:
     "Each axis is one of the six scoring pillars (0–100). The shape shows where each company is strong or weak relative to the others — a balanced polygon means consistent pillars, a spike means one standout pillar. Model estimates, not advice.",
+  helpPipelineProgress:
+    'While a run is active the panel shows a progress bar and the current step; "Show details" lists every stage with how many items are done and how many failed. You can keep browsing the Dashboard meanwhile — it updates by itself whenever new results are published. If a run fails or is stopped, the data collected so far is still shown and you can start a new run at any time.',
+  helpPillars:
+    "The six pillars are: ML model votes, Value (valuation multiples vs. the sector), Quality (financial-strength checks), Graham (intrinsic value vs. price), Sentiment (news tone), and Analysts (covering analysts' consensus). Each pillar is normalized 0–100 and weighted; the weights are visible in the score breakdown. A missing pillar is left out and the weights are re-normalized over the rest; a company with more than three missing pillars gets no composite score at all, rather than a misleading number.",
+  helpWatchlist:
+    'The ★ watchlist and the "+ Add to portfolio candidates" button both persist in this browser (no account needed). The watchlist filters the Dashboard to your saved names across every index; candidates are surfaced on the Portfolio page as a research starting point — the optimizer still draws from the whole scored pool.',
+  helpPortfolioSaved:
+    'Every optimization is saved automatically; the list below the results reloads any saved portfolio with its weights, metrics and explanation, and "Export CSV" downloads the allocation (ticker, weight, sector, share of risk).',
+  helpCompare:
+    'Enter 2–4 comma-separated tickers, or use "Compare" in a company\'s peer table. Each metric row highlights the best value (direction-aware: lower is better for valuation multiples, higher for yields and scores). Market caps are shown in each company\'s reporting currency; when the currencies differ, the market-cap "best" chip is suppressed rather than mis-ranked without FX.',
+  helpLimitationsModel:
+    "Every number in this app is a model estimate computed from historical data. Models can be wrong; past patterns do not guarantee future outcomes. The app makes no predictions and gives no advice — use it to structure your own research.",
+  helpLimitationsData:
+    "Data comes from free-tier sources (SEC EDGAR, Yahoo Finance, yfinance, optionally Finnhub and FRED) and may be delayed or incomplete; gaps are always labeled N/A with a reason rather than shown as zero.",
+  helpFooter:
+    "Not financial advice. Model estimates, historically grounded — see the glossary in the documentation for term definitions.",
+  intrinsicValueLimitations:
+    "Limitations: a rule-of-thumb formula on trailing earnings and a capped growth assumption — it ignores balance-sheet strength, competitive position, and future reinvestment needs. One input among several, never a buy/sell threshold.",
+  insiderCaveat:
+    "Insider selling has many benign reasons (diversification, taxes); treat this as context, not a signal.",
+  modelVotesCaveat:
+    "Model estimates from historical patterns — not predictions or advice.",
+  sentimentLowCoverage: "Low news coverage — the sentiment signal is weak.",
+  sentimentNoNews: "N/A — no scored news in the window.",
+  portfolioCaveat: "Model estimates, not advice.",
+  gettingStartedSteps: [
+    {
+      title: "Load the data",
+      text: 'on a fresh install, press "Refresh all data" at the top of the Dashboard (see "Refreshing the data" below). Then, on the Dashboard, filter by universe or sector and sort by score. Click ★ on a row to add it to your watchlist (stored in this browser).',
+    },
+    {
+      title: "Research a company",
+      text: "click a row (or its name) to open its dashboard: fundamentals, annual financial statements, news, analysts and peers. The score breakdown shows exactly why it scores what it does. The page address is shareable and the browser back button returns you to the list.",
+    },
+    {
+      title: "Compare finalists",
+      text: "from the peer panel or the Compare tab, put 2–4 names side by side.",
+    },
+    {
+      title: "Build a portfolio",
+      text: "the Portfolio tab runs the optimizer over the scored pool; review the allocation, frontier, and risk decomposition.",
+    },
+    {
+      title: "Export",
+      text: "the Dashboard and the allocation table both export CSV of exactly what you see.",
+    },
+  ],
 } as const;

@@ -123,6 +123,9 @@ async def run_job(
     try:
         detail = await spec.callable(session, **kwargs) if kwargs else await spec.callable(session)
     except Exception as exc:
+        # A failed flush/commit leaves the session unusable until rolled back; without
+        # this the audit write would raise and hide the job's real error.
+        await session.rollback()
         await recorder.finish(run_id, status="failed", detail={"error": str(exc)})
         logger.error("job_failed", job=name, run_id=run_id, error=str(exc))
         raise

@@ -16,7 +16,13 @@ export function loadCandidates(): string[] {
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return [...new Set(parsed.filter((t): t is string => typeof t === "string").map((t) => t.toUpperCase()))].sort();
+    return [
+      ...new Set(
+        parsed
+          .filter((t): t is string => typeof t === "string")
+          .map((t) => t.toUpperCase()),
+      ),
+    ].sort();
   } catch {
     return [];
   }

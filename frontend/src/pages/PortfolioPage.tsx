@@ -374,9 +374,7 @@ export function PortfolioPage() {
                   Dropped below the minimum weight: {result.dropped.join(", ")}.
                 </p>
               )}
-              <p className="text-muted mt-3 text-xs">
-                Model estimates, not advice.
-              </p>
+              <p className="text-muted mt-3 text-xs">{HELP.portfolioCaveat}</p>
             </SectionCard>
           </section>
 

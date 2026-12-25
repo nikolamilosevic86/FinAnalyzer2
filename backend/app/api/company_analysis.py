@@ -314,6 +314,7 @@ async def _sentiment_inputs(session: AsyncSession, ticker: str) -> dict[str, Any
         "risk_flag": agg.risk_flag,
         "low_coverage": agg.low_coverage,
         "coverage_count": agg.coverage_count,
+        "pillar_score": agg.pillar_score,
     }
 
 
@@ -436,7 +437,7 @@ async def company_analysis(ticker: str, session: AsyncSession = _DB_SESSION) -> 
             momentum=agg["momentum"],
             risk_flag=agg["risk_flag"],
             low_coverage=agg["low_coverage"],
-            pillar_score=agg.get("pillar_score", 50.0),
+            pillar_score=agg["pillar_score"],
             coverage_count=agg["coverage_count"],
         ),
     )

@@ -21,29 +21,49 @@ describe("validateParams", () => {
   });
 
   it("rejects n_assets below 5 and above 50", () => {
-    expect(validateParams({ ...defaultParams(), nAssets: 4 }).nAssets).toBeDefined();
-    expect(validateParams({ ...defaultParams(), nAssets: 51 }).nAssets).toBeDefined();
+    expect(
+      validateParams({ ...defaultParams(), nAssets: 4 }).nAssets,
+    ).toBeDefined();
+    expect(
+      validateParams({ ...defaultParams(), nAssets: 51 }).nAssets,
+    ).toBeDefined();
   });
 
   it("rejects max_weight outside 5–25%", () => {
-    expect(validateParams({ ...defaultParams(), maxWeight: 0.04 }).maxWeight).toBeDefined();
-    expect(validateParams({ ...defaultParams(), maxWeight: 0.26 }).maxWeight).toBeDefined();
+    expect(
+      validateParams({ ...defaultParams(), maxWeight: 0.04 }).maxWeight,
+    ).toBeDefined();
+    expect(
+      validateParams({ ...defaultParams(), maxWeight: 0.26 }).maxWeight,
+    ).toBeDefined();
   });
 
   it("rejects sector_cap above 50% or non-positive", () => {
-    expect(validateParams({ ...defaultParams(), sectorCap: 0.51 }).sectorCap).toBeDefined();
-    expect(validateParams({ ...defaultParams(), sectorCap: 0 }).sectorCap).toBeDefined();
+    expect(
+      validateParams({ ...defaultParams(), sectorCap: 0.51 }).sectorCap,
+    ).toBeDefined();
+    expect(
+      validateParams({ ...defaultParams(), sectorCap: 0 }).sectorCap,
+    ).toBeDefined();
   });
 
   it("rejects a cap that cannot reach full investment", () => {
     // 5 names × 10% cap = 50% < 100% — infeasible.
-    const errors = validateParams({ ...defaultParams(), nAssets: 5, maxWeight: 0.10 });
+    const errors = validateParams({
+      ...defaultParams(),
+      nAssets: 5,
+      maxWeight: 0.1,
+    });
     expect(errors.maxWeight).toContain("at least");
   });
 
   it("rejects non-positive gamma and negative liquidity floor", () => {
-    expect(validateParams({ ...defaultParams(), gamma: 0 }).gamma).toBeDefined();
-    expect(validateParams({ ...defaultParams(), minAdvUsd: -1 }).minAdvUsd).toBeDefined();
+    expect(
+      validateParams({ ...defaultParams(), gamma: 0 }).gamma,
+    ).toBeDefined();
+    expect(
+      validateParams({ ...defaultParams(), minAdvUsd: -1 }).minAdvUsd,
+    ).toBeDefined();
   });
 });
 
@@ -73,7 +93,12 @@ describe("formatWeight", () => {
 describe("allocationCsv", () => {
   it("emits a header and one row per holding", () => {
     const csv = allocationCsv([
-      { ticker: "AAPL", weight: 0.25, sector: "Technology", risk_contribution: 0.3 },
+      {
+        ticker: "AAPL",
+        weight: 0.25,
+        sector: "Technology",
+        risk_contribution: 0.3,
+      },
       { ticker: "ASML", weight: 0.75, sector: null, risk_contribution: 0.7 },
     ]);
     const lines = csv.split("\n");

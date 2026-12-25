@@ -57,7 +57,7 @@ apply_migrations() {
   # Migrations run from the local venv against the exposed Postgres (host port 5433).
   local alembic="$ROOT_DIR/backend/.venv/bin/alembic"
   if [[ ! -x "$alembic" ]]; then
-    log "backend venv not found — skipping migrations (containers manage their own schema)"
+    log "backend venv not found — the api container applies migrations on start"
     return 0
   fi
   log "applying database migrations"

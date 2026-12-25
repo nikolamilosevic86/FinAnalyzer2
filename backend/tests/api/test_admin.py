@@ -173,3 +173,59 @@ def test_admin_refresh_rejects_unknown_scope(client: TestClient) -> None:
     """An unknown scope is rejected with 422 (bounded input, §2)."""
     response = client.post("/api/v1/admin/refresh?scope=everything")
     assert response.status_code == 422
+
+
+def test_health_reports_the_persisted_provider_status(
+    client: TestClient, db_session: AsyncSession
+) -> None:
+    """Status comes from provider_health (canary results), not a fresh in-memory chain."""
+    import asyncio
+    from datetime import UTC, datetime
+
+    from app.db.models import ProviderHealth
+
+    async def seed() -> None:
+        db_session.add(
+            ProviderHealth(
+                provider="yfinance",
+                domain="prices",
+                last_success_at=datetime(2026, 12, 25, tzinfo=UTC),
+                consecutive_failures=0,
+                status="healthy",
+            )
+        )
+        db_session.add(
+            ProviderHealth(
+                provider="edgar",
+                domain="statements",
+                last_failure_at=datetime(2026, 12, 25, tzinfo=UTC),
+                consecutive_failures=6,
+                status="open",
+            )
+        )
+        await db_session.commit()
+
+    asyncio.run(seed())
+    health = {
+        p["name"]: p["status"] for p in client.get("/api/v1/admin/health").json()["providers"]
+    }
+    listed = {
+        p["name"]: p["status"] for p in client.get("/api/v1/admin/providers").json()["providers"]
+    }
+
+    assert health["yfinance"] == "healthy"
+    assert health["edgar"] == "open"
+    assert health["finnhub"] == "unknown"  # never probed
+    assert listed == health
+
+
+def test_refresh_is_refused_while_the_same_job_runs(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.api.admin as admin
+
+    monkeypatch.setattr(admin, "_job_is_running", lambda name: name == "price_sync")
+
+    busy = client.post("/api/v1/admin/refresh?scope=prices")
+
+    assert busy.status_code == 409

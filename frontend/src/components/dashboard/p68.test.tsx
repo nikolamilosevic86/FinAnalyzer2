@@ -11,16 +11,28 @@ import { describe, expect, it, vi } from "vitest";
 import App from "../../App";
 
 function renderWithClient(ui: ReactElement): void {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 
 describe("app footer disclaimer", () => {
   it("renders the disclaimer and data-source attribution on every view", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ run_id: "r", computed_at: "", total: 0, page: 1, page_size: 50, rows: [] }), {
-        status: 200,
-      }),
+      new Response(
+        JSON.stringify({
+          run_id: "r",
+          computed_at: "",
+          total: 0,
+          page: 1,
+          page_size: 50,
+          rows: [],
+        }),
+        {
+          status: 200,
+        },
+      ),
     );
     renderWithClient(<App />);
     const footer = screen.getByRole("contentinfo");

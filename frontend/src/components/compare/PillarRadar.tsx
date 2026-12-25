@@ -62,7 +62,11 @@ export function PillarRadar({ rows }: PillarRadarProps) {
         description="Hover a ticker in the legend to highlight it"
         className="h-full"
       >
-        <div data-testid="pillar-radar">
+        <div
+          data-testid="pillar-radar"
+          role="img"
+          aria-label={`Pillar scores (0–100) for ${rows.map((r) => r.ticker).join(", ")}`}
+        >
           <ResponsiveContainer width="100%" height={340}>
             <RadarChart data={data} outerRadius="72%">
               <PolarGrid stroke="var(--chart-grid)" />
@@ -120,6 +124,34 @@ export function PillarRadar({ rows }: PillarRadarProps) {
             </RadarChart>
           </ResponsiveContainer>
         </div>
+        <table className="sr-only">
+          <caption>Pillar scores by company (0–100)</caption>
+          <thead>
+            <tr>
+              <th scope="col">Pillar</th>
+              {rows.map((row) => (
+                <th key={row.ticker} scope="col">
+                  {row.ticker}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {PILLAR_KEYS.map((pillar) => (
+              <tr key={pillar}>
+                <th scope="row">{PILLAR_LABELS[pillar] ?? pillar}</th>
+                {rows.map((row) => {
+                  const value = row.pillars[pillar];
+                  return (
+                    <td key={row.ticker}>
+                      {value === undefined ? "N/A" : value.toFixed(0)}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </SectionCard>
     </section>
   );

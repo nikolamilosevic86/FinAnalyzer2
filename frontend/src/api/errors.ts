@@ -24,11 +24,14 @@ export class ApiError extends Error {
   readonly correlationId: string;
 
   constructor(problem: ProblemJson, status: number) {
-    super(problem.detail ?? problem.title ?? `Request failed with status ${status}`);
+    super(
+      problem.detail ?? problem.title ?? `Request failed with status ${status}`,
+    );
     this.name = "ApiError";
     this.type = problem.type ?? "https://finanalyzer2.dev/errors/unknown";
     this.title = problem.title ?? "Something went wrong";
-    this.detail = problem.detail ?? problem.title ?? "An unexpected error occurred.";
+    this.detail =
+      problem.detail ?? problem.title ?? "An unexpected error occurred.";
     this.status = problem.status ?? status;
     this.correlationId = problem.correlation_id ?? "";
   }

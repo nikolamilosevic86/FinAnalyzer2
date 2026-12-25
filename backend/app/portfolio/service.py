@@ -5,9 +5,10 @@ P6.3 optimizer:
 
 - **Candidate pool**: active companies with a composite score in the
   latest run, ranked by score.
-- **μ blend**: shrunk historical annualized mean (Ledoit–Wolf covariance
-  implies the shrinkage target) blended with the score-implied return
-  (§4.4: score percentile mapped to a return range).
+- **μ blend**: the historical annualized mean, shrunk halfway toward the
+  candidates' cross-sectional mean (sample means over ~1 year are mostly
+  noise), blended 50/50 with the score-implied return (§4.4: score
+  percentile mapped to a return range).
 - **Liquidity floor**: median daily ADV converted to USD at the daily FX
   rate (§5.1.5) — EU names are not silently excluded by a USD-only
   floor.
@@ -52,6 +53,12 @@ _SCORE_IMPLIED_MAX = 0.12
 
 # Historical window for the covariance estimate.
 _HISTORY_DAYS = 252
+# Minimum stored bars for a name to enter the covariance, and the share of the pool's
+# median history a name must cover.
+_MIN_PRICE_DAYS = 20
+_MIN_HISTORY_SHARE = 0.8
+# Newest acceptable FX rate (days): covers weekends, holidays and the pre-sync hours.
+_FX_MAX_AGE_DAYS = 5
 
 # Default liquidity floor (USD, daily ADV).
 DEFAULT_MIN_ADV_USD = 250_000
@@ -151,16 +158,46 @@ async def _candidate_pool(
     return [(ticker, float(score), sector) for ticker, score, sector in rows]
 
 
+# Weight on each name's own sample mean; the rest goes to the cross-sectional mean.
+_HIST_MEAN_SHRINK_WEIGHT = 0.5
+
+
+def shrink_historical_mean(hist_mean: np.ndarray) -> np.ndarray:
+    """Shrink annualized sample means toward their cross-sectional mean.
+
+    Args:
+        hist_mean: Per-name annualized mean return (decimal fraction).
+
+    Returns:
+        ``w · own + (1 − w) · cross-sectional mean`` with w = 0.5. The average is
+        unchanged; extreme trailing winners and losers are pulled in.
+    """
+    if hist_mean.size == 0:
+        return hist_mean
+    grand = float(hist_mean.mean())
+    shrunk: np.ndarray = (
+        _HIST_MEAN_SHRINK_WEIGHT * hist_mean + (1 - _HIST_MEAN_SHRINK_WEIGHT) * grand
+    )
+    return shrunk
+
+
 async def _fx_rates(session: AsyncSession, pairs: set[str]) -> dict[str, float]:
-    """Today's FX rates for the requested pairs (empty when absent)."""
+    """The latest FX rate per pair from the last few days (empty when none is recent).
+
+    FX is synced once on weekday evenings, so before the sync and over weekends the
+    newest rate is a few days old; older than :data:`_FX_MAX_AGE_DAYS` fails closed.
+    """
     if not pairs:
         return {}
-    today = date.today()
+    cutoff = date.today() - timedelta(days=_FX_MAX_AGE_DAYS)
     rows = (
         await session.execute(
-            select(FxRate.pair, FxRate.rate).where(FxRate.pair.in_(pairs), FxRate.date == today)
+            select(FxRate.pair, FxRate.rate)
+            .where(FxRate.pair.in_(pairs), FxRate.date >= cutoff)
+            .order_by(FxRate.date.asc())
         )
     ).all()
+    # Ascending order: the newest rate per pair overwrites older ones.
     return {pair: float(rate) for pair, rate in rows}
 
 
@@ -178,7 +215,12 @@ async def _price_matrix(session: AsyncSession, tickers: list[str]) -> tuple[np.n
     for ticker, day, close in rows:
         by_ticker.setdefault(ticker, {})[day] = float(close)
 
-    usable = [ticker for ticker in tickers if len(by_ticker.get(ticker, {})) >= 20]
+    # A name needs most of the pool's typical history; otherwise one recent listing
+    # would shrink every series to its few days (μ and Σ from ~20 returns).
+    lengths = sorted(len(by_ticker.get(t, {})) for t in tickers)
+    typical = lengths[len(lengths) // 2] if lengths else 0
+    min_days = max(_MIN_PRICE_DAYS, int(typical * _MIN_HISTORY_SHARE))
+    usable = [ticker for ticker in tickers if len(by_ticker.get(ticker, {})) >= min_days]
     if not usable:
         return np.empty((0, 0)), []
 
@@ -292,7 +334,7 @@ async def run_portfolio_optimization(session: AsyncSession, raw: dict[str, Any])
     cov = ledoit_wolf_covariance(sub_returns.T) * 252.0
 
     # μ blend: shrunk historical mean + score-implied anchor (§4.4).
-    hist_mean = sub_returns.mean(axis=1) * 252.0
+    hist_mean = shrink_historical_mean(sub_returns.mean(axis=1) * 252.0)
     score_implied = np.array([_score_implied_return(scores[ticker]) for ticker in selected])
     mu = 0.5 * hist_mean + 0.5 * score_implied
 
@@ -332,6 +374,8 @@ async def run_portfolio_optimization(session: AsyncSession, raw: dict[str, Any])
         candidates = [t for t in weights if weights[t] + drift <= cap + 1e-9]
         target = max(candidates or weights, key=lambda t: weights[t])
         weights[target] = round(weights[target] + drift, 6)
+    # Dropped names (0 weight) are not holdings; the saved portfolio reloads without them.
+    weights = {ticker: weight for ticker, weight in weights.items() if weight > 0}
 
     # Correlation matrix of the selected names (heatmap input, §4.4).
     # A zero-variance asset (flat series) would give 0/0 = NaN, which is
@@ -345,9 +389,11 @@ async def run_portfolio_optimization(session: AsyncSession, raw: dict[str, Any])
         corr[:, zero_var] = 0.0
         np.fill_diagonal(corr, np.where(zero_var, 0.0, 1.0))
     np.clip(corr, -1.0, 1.0, out=corr)
+    # The heatmap shows the holdings only (names dropped below the minimum weight excluded).
+    held = [i for i, ticker in enumerate(selected) if ticker in weights]
     correlation = {
-        "tickers": selected,
-        "matrix": [[round(float(v), 6) for v in row] for row in corr],
+        "tickers": [selected[i] for i in held],
+        "matrix": [[round(float(corr[i, j]), 6) for j in held] for i in held],
     }
 
     holdings = [
@@ -358,6 +404,7 @@ async def run_portfolio_optimization(session: AsyncSession, raw: dict[str, Any])
             "risk_contribution": round(frac, 6),
         }
         for ticker, sector, frac in zip(selected, sector_list, fractional, strict=True)
+        if ticker in weights
     ]
     metrics = {
         "exp_return": round(result.exp_return, 4),
@@ -512,6 +559,7 @@ async def persist_portfolio(session: AsyncSession, result: PortfolioResult) -> N
             binding_constraints_json={
                 "binding": result.binding_constraints,
                 "frontier": result.frontier,
+                "explanation": result.explanation,
             },
             computed_at=now,
         )

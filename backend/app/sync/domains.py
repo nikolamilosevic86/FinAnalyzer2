@@ -99,6 +99,32 @@ def _validate_distribution(ticker: str, payload: dict[str, Any]) -> None:
             raise DomainValidationError(f"analyst distribution for {ticker}: {key} must be numeric")
 
 
+# Mean rating (5 = strong buy … 1 = strong sell) → label, using rounded half-points.
+_CONSENSUS_LABELS: tuple[tuple[float, str], ...] = (
+    (4.5, "strong_buy"),
+    (3.5, "buy"),
+    (2.5, "hold"),
+    (1.5, "sell"),
+)
+
+
+def consensus_label(distribution: Any) -> str | None:
+    """The consensus label implied by a rating distribution (None without ratings).
+
+    Uses the same 1–5 points as the Analysts pillar (``consensus_from_distribution``).
+    """
+    if not isinstance(distribution, dict):
+        return None
+    from app.scoring.pipeline import consensus_from_distribution
+
+    mean = consensus_from_distribution(
+        {k: int(v) for k, v in distribution.items() if isinstance(v, int)}
+    )
+    if mean is None:
+        return None
+    return next((label for floor, label in _CONSENSUS_LABELS if mean >= floor), "strong_sell")
+
+
 async def sync_analyst_data(
     session: AsyncSession,
     provider: AnalystProvider,
@@ -139,6 +165,7 @@ async def sync_analyst_data(
         mean_target = payload.get("mean_target")
         row = existing or AnalystData(ticker=ticker, as_of=today, source=provider.name)
         row.distribution_json = payload.get("distribution")
+        row.consensus = payload.get("consensus") or consensus_label(payload.get("distribution"))
         row.mean_target = Decimal(str(mean_target)) if mean_target is not None else None
         row.analyst_count = payload.get("analyst_count")
         row.source = provider.name
@@ -302,9 +329,12 @@ async def sync_fx_rates(
 def _parse_yield(value: Any) -> Decimal:
     """Parse a bond-yield observation to Decimal; raise on garbage."""
     try:
-        return Decimal(str(value))
+        number = Decimal(str(value))
     except InvalidOperation as exc:
         raise DomainValidationError(f"bond yield value not numeric: {value!r}") from exc
+    if not number.is_finite():
+        raise DomainValidationError(f"bond yield value not finite: {value!r}")
+    return number
 
 
 async def sync_bond_yields(
@@ -330,8 +360,13 @@ async def sync_bond_yields(
         return result
 
     for obs in observations:
-        day = date.fromisoformat(str(obs["date"]))
-        value = _parse_yield(obs["value"])
+        # Untrusted provider rows: one malformed observation is skipped, not fatal.
+        try:
+            day = date.fromisoformat(str(obs["date"]))
+            value = _parse_yield(obs["value"])
+        except (KeyError, TypeError, ValueError, DomainValidationError) as exc:
+            logger.warning("bond_yield_row_skipped", series=series, error=str(exc))
+            continue
         existing = (
             await session.execute(
                 select(BondYield).where(BondYield.series == series, BondYield.date == day)

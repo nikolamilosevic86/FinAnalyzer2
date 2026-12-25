@@ -102,9 +102,7 @@ export function ModelVotes({ votes }: ModelVotesProps) {
           ))}
         </ul>
       )}
-      <p className="text-muted mt-3 text-xs">
-        Model estimates from historical patterns — not predictions or advice.
-      </p>
+      <p className="text-muted mt-3 text-xs">{HELP.modelVotesCaveat}</p>
     </div>
   );
 }

@@ -3,7 +3,12 @@
  * (P6.5, design §4.4). The optimize mutation never retries (POST);
  * GETs apply the P2.10 retry semantics via the typed client.
  */
-import { useMutation, useQuery, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  type UseMutationResult,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import { fetchWithRetry } from "../api/client";
 import type {
   FrontierResponse,

@@ -97,6 +97,31 @@ describe("DashboardPage empty-filter handling", () => {
     expect(screen.queryByText("AAPL")).toBeNull();
   });
 
+  it("asks for every index when filtering to the watchlist", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        urls.push(String(input));
+        return Promise.resolve(
+          new Response(JSON.stringify(RANKING), { status: 200 }),
+        );
+      }),
+    );
+    renderWithClient(
+      <DashboardPage
+        onOpenCompany={() => undefined}
+        tickerFilter={["SAP.DE"]}
+      />,
+    );
+    await waitFor(() =>
+      expect(urls.some((u) => u.includes("/ranking"))).toBe(true),
+    );
+    const ranking = urls.find((u) => u.includes("/ranking")) ?? "";
+    // A starred DAX name must not be hidden behind the default S&P 500 filter.
+    expect(ranking).toContain("universe=all");
+  });
+
   it("still renders rows when the filter has tickers", async () => {
     renderWithClient(
       <DashboardPage onOpenCompany={() => undefined} tickerFilter={["AAPL"]} />,

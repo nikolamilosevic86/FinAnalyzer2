@@ -133,33 +133,41 @@ export function AnalysisTabs({ ticker }: AnalysisTabsProps) {
                     <Pulse className="text-accent size-4" />
                     News sentiment now
                   </h4>
-                  <p className="num mt-2 text-sm">
-                    {formatSigned(
-                      data.short_term.sentiment_snapshot.recency_weighted,
-                    )}{" "}
-                    recency-weighted
-                    {" · "}
-                    {data.short_term.sentiment_snapshot.momentum === null
-                      ? "momentum N/A"
-                      : `${formatSigned(data.short_term.sentiment_snapshot.momentum)} momentum`}
-                    {" · "}
-                    {data.short_term.sentiment_snapshot.coverage_count} scored
-                    articles
-                  </p>
-                  <div className="mt-3">
-                    <SignedBar
-                      value={
-                        data.short_term.sentiment_snapshot.recency_weighted
-                      }
-                    />
-                    <div
-                      className="text-muted mt-1 flex justify-between text-[10px]"
-                      aria-hidden="true"
-                    >
-                      <span>−1 negative</span>
-                      <span>+1 positive</span>
-                    </div>
-                  </div>
+                  {data.short_term.sentiment_snapshot.coverage_count === 0 ? (
+                    <p className="text-muted mt-2 text-sm">
+                      {HELP.sentimentNoNews}
+                    </p>
+                  ) : (
+                    <>
+                      <p className="num mt-2 text-sm">
+                        {formatSigned(
+                          data.short_term.sentiment_snapshot.recency_weighted,
+                        )}{" "}
+                        recency-weighted
+                        {" · "}
+                        {data.short_term.sentiment_snapshot.momentum === null
+                          ? "momentum N/A"
+                          : `${formatSigned(data.short_term.sentiment_snapshot.momentum)} momentum`}
+                        {" · "}
+                        {data.short_term.sentiment_snapshot.coverage_count}{" "}
+                        scored articles
+                      </p>
+                      <div className="mt-3">
+                        <SignedBar
+                          value={
+                            data.short_term.sentiment_snapshot.recency_weighted
+                          }
+                        />
+                        <div
+                          className="text-muted mt-1 flex justify-between text-[10px]"
+                          aria-hidden="true"
+                        >
+                          <span>−1 negative</span>
+                          <span>+1 positive</span>
+                        </div>
+                      </div>
+                    </>
+                  )}
                   {data.short_term.sentiment_snapshot.risk_flag && (
                     <p className="bg-warning-soft text-warning-soft-foreground mt-3 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium">
                       <ShieldExclamation className="size-4" />
@@ -168,7 +176,7 @@ export function AnalysisTabs({ ticker }: AnalysisTabsProps) {
                   )}
                   {data.short_term.sentiment_snapshot.low_coverage && (
                     <p className="text-muted mt-2 text-xs">
-                      Low news coverage — the sentiment signal is weak.
+                      {HELP.sentimentLowCoverage}
                     </p>
                   )}
                 </div>

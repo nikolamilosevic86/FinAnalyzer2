@@ -277,6 +277,8 @@ async def _fetch_lane(  # noqa: PLR0913 - one cohesive lane description
         except Exception as exc:  # noqa: BLE001 - a bad write loses one batch, not the lane
             logger.error("pipeline_batch_store_failed", lane=name, size=len(batch), error=str(exc))
             _ok, bad = 0, len(batch)
+            # Re-download and re-store the downloaded tickers once at the end of the lane.
+            retry.extend(t for t in batch if not isinstance(results[t], Exception))
         else:
             retry.extend(ticker for ticker in batch if is_transient(results[ticker]))
         done += len(batch)
@@ -290,7 +292,13 @@ async def _fetch_lane(  # noqa: PLR0913 - one cohesive lane description
         results = await prefetch(
             fetch, retry, concurrency=concurrency, attempts=attempts, base_delay=deps.base_delay
         )
-        recovered, _bad = await _store(shared, apply, retry, results)
+        try:
+            recovered, _bad = await _store(shared, apply, retry, results)
+        except (PipelineStopped, asyncio.CancelledError):
+            raise
+        except Exception as exc:  # noqa: BLE001 - the retry is best-effort
+            logger.error("pipeline_retry_store_failed", lane=name, size=len(retry), error=str(exc))
+            recovered = 0
         failed = max(0, failed - recovered)
         shared.late.update(ticker for ticker in retry if not isinstance(results[ticker], Exception))
         shared.progress(name, done, total, failed)

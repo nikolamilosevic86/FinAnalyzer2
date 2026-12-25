@@ -47,13 +47,13 @@ async def main() -> int:
     only = [t.strip().upper() for t in args.tickers.split(",") if t.strip()]
     tickers = await _active_tickers(only)
     provider = YFinanceProvider()
-    print(f"Backfilling {len(tickers)} tickers (full history)…")
+    print(f"Backfilling {len(tickers)} tickers (10 years of daily bars)…")
 
     factory = async_sessionmaker(get_engine(), expire_on_commit=False)
     succeeded, failed = 0, []
     for i, ticker in enumerate(tickers, start=1):
         async with factory() as session:
-            result = await sync_prices(session, provider, [ticker])
+            result = await sync_prices(session, provider, [ticker], period="10y")
         if result.succeeded:
             succeeded += 1
             print(

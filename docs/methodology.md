@@ -69,12 +69,12 @@ Cross-sectional value score from sector-relative ranks of: P/E (ttm & forward), 
   - Aspect profile: per-aspect weighted means; litigation/regulatory negatives weighted higher (risk flag).
   - Volume anomaly: article-count z-score (sudden coverage spikes).
 - **Dedup before aggregation:** near-duplicate headlines (syndicated copies of the same story across outlets) are clustered (URL normalization + title hash + embedding cosine > 0.92 via a small sentence-embedding model, `all-MiniLM-L6-v2`) and only one representative per cluster contributes to sentiment aggregates — otherwise syndication triple-counts a single event.
-- **Pillar score:** blend of recency-weighted sentiment (50%), momentum (25%), aspect balance (15%), volume-anomaly penalty (10%). Companies with no recent news get a neutral 50 with a "low coverage" flag rather than a fake score.
+- **Pillar score:** blend of recency-weighted sentiment (50%), momentum (25%), aspect balance (15%), volume-anomaly penalty (10%; today's article count vs. the previous 30 calendar days, quiet days counted as 0, spread floored at one article/day). Companies with no recent news get a neutral 50 with a "low coverage" flag rather than a fake score.
 
 ## 6. Pillar 5 — Analyst Consensus
 
 - Inputs: consensus rating (1–5), rating distribution skew (buys vs sells), mean target vs. spot (implied upside), target breadth (analyst count), 3-month rating-revision trend.
-- **Data sourcing note:** rating distribution and its history come from Finnhub `/stock/recommendation` (free, stable); price targets come from yfinance `analyst_price_targets` (FMP fallback) because Finnhub's price-target endpoint is premium-only and yfinance's upgrades/downgrades feed is currently broken. If yfinance targets fail, the pillar degrades gracefully: consensus + revision trend still score, implied-upside component is dropped and weights re-normalized.
+- **Data sourcing note:** the rating distribution, mean target and analyst count come from the analyst chain (Finnhub `/stock/recommendation` when keyed → Yahoo quoteSummary → yfinance); the daily sync stores one snapshot per day, and the revision trend compares the newest snapshot with the one ~3 months earlier (one snapshot per 30-day slot). The consensus label (strong buy … strong sell) is derived from the distribution's 1–5 mean when the provider gives none. If yfinance targets fail, the pillar degrades gracefully: consensus + revision trend still score, implied-upside component is dropped and weights re-normalized.
 - Score = weighted blend (implied upside 40%, consensus 30%, revision trend 20%, breadth 10%), percentile-normalized. Low-breadth (<5 analysts) names flagged.
 
 ## 7. Pillar 6 — Intrinsic Value (Benjamin Graham's revised formula)
@@ -98,14 +98,14 @@ The bond-yield term is what makes the formula *revised* rather than the original
 | Input | Source | Notes |
 |---|---|---|
 | EPS (ttm, diluted) | yfinance `info` / EDGAR XBRL | Reporting currency |
-| g (expected growth) | yfinance `growth_estimates` (analyst 5y) | Capped to [−5%, +15%] — see guardrails |
+| g (expected growth) | Planned: an analyst 5-year growth estimate. **v1 has no free source wired, so g = 0 (zero-growth base) for every name** — conservative: growers look less undervalued | Capped to [−5%, +15%] — see guardrails |
 | Y (AAA corporate bond yield) | **FRED** `AAA` series (free API key) | US names; European names use the same US AAA baseline (documented simplification — most EU large caps' discount context tracks global rates) |
 
 **Guardrails** (the formula is famously sensitive to g and Y):
 
 - `g` capped to [−5%, +15%] — analyst long-term growth estimates are routinely over-optimistic; uncapped 2g dominates the formula.
 - `Y` floored at 4.4% (Graham's baseline) — in a zero-rate regime the formula would otherwise produce absurdly high valuations.
-- EPS ≤ 0 → no Graham score (N/A with reason), not a negative-V artifact.
+- EPS ≤ 0 → no Graham score (N/A with reason), not a negative-V artifact. A non-positive V (only possible when g < −4.25%) is also N/A.
 - Margin of safety = (V − price) / V; displayed with the exact inputs so the user can audit the arithmetic.
 
 ## 8. Why these pillars (research grounding)

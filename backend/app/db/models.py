@@ -52,8 +52,8 @@ class Company(Base):
     # S&P 500 entry date (point-in-time membership for ML training); None if not a member.
     sp500_added: Mapped[date | None] = mapped_column(Date)
     is_nasdaq100: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    is_eurostoxx50: Mapped[bool] = mapped_column(Boolean, default=False)
-    is_dax: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_eurostoxx50: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    is_dax: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 

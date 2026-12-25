@@ -52,31 +52,45 @@ class FinnhubProvider(DataProvider):
         self._api_key = api_key
         self._limiter = RateLimiter(rate_per_second=_CALLS_PER_MINUTE / 60.0)
 
-    async def _get_json(self, path: str, **params: Any) -> Any:
-        """GET a JSON document with rate limiting and error mapping."""
+    async def _get_json(self, path: str, params: dict[str, Any]) -> Any:
+        """GET a JSON document with rate limiting and error mapping.
+
+        The token is sent in the ``X-Finnhub-Token`` header, never in the URL, so
+        request-URL logging cannot leak it. Transport failures and invalid JSON are
+        :class:`ProviderError` (the provider chain then falls back).
+        """
         await self._limiter.acquire()
-        params["token"] = self._api_key
-        response = await self._client.get(path, params=params)
+        try:
+            response = await self._client.get(
+                path, params=params, headers={"X-Finnhub-Token": self._api_key}
+            )
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"finnhub: {type(exc).__name__} for {path}") from exc
         if response.status_code == 429:
             raise RateLimitError("finnhub: rate limited (HTTP 429)")
         if response.status_code != 200:
             raise ProviderError(f"finnhub: HTTP {response.status_code} for {path}")
-        return response.json()
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise ProviderError(f"finnhub: invalid JSON for {path}") from exc
 
     async def get_news(self, ticker: str) -> list[dict[str, Any]]:
         """Return company news for ``ticker`` (US coverage)."""
         today = datetime.now(tz=UTC).date()
         payload = await self._get_json(
             "/api/v1/company-news",
-            symbol=ticker.upper(),
-            _from=f"{today.year}-01-01",
-            to=today.isoformat(),
+            {"symbol": ticker.upper(), "from": f"{today.year}-01-01", "to": today.isoformat()},
         )
+        if not isinstance(payload, list):
+            raise ProviderError(f"finnhub: news schema violation for {ticker}")
         if not payload:
             raise NoDataError(f"finnhub: no news for {ticker}")
         news: list[dict[str, Any]] = []
         for item in payload:
-            if "headline" not in item or "url" not in item or "id" not in item:
+            if not isinstance(item, dict) or not {"headline", "url", "id"} <= item.keys():
+                raise ProviderError(f"finnhub: news schema violation for {ticker}")
+            if not isinstance(item.get("datetime"), int | float):
                 raise ProviderError(f"finnhub: news schema violation for {ticker}")
             news.append(
                 {
@@ -95,10 +109,14 @@ class FinnhubProvider(DataProvider):
 
     async def get_analyst_data(self, ticker: str) -> dict[str, Any]:
         """Return the latest rating distribution for ``ticker`` (US coverage)."""
-        payload = await self._get_json("/api/v1/stock/recommendation", symbol=ticker.upper())
+        payload = await self._get_json("/api/v1/stock/recommendation", {"symbol": ticker.upper()})
+        if not isinstance(payload, list):
+            raise ProviderError(f"finnhub: recommendation schema violation for {ticker}")
         if not payload:
             raise NoDataError(f"finnhub: no recommendations for {ticker}")
         latest = payload[0]
+        if not isinstance(latest, dict):
+            raise ProviderError(f"finnhub: recommendation schema violation for {ticker}")
         return {
             "ticker": ticker.upper(),
             "distribution": {
@@ -114,9 +132,15 @@ class FinnhubProvider(DataProvider):
 
     async def get_insider_tx(self, ticker: str) -> list[dict[str, Any]]:
         """Return insider transactions for ``ticker`` (US coverage)."""
-        payload = await self._get_json("/api/v1/stock/insider-transactions", symbol=ticker.upper())
+        payload = await self._get_json(
+            "/api/v1/stock/insider-transactions", {"symbol": ticker.upper()}
+        )
+        if not isinstance(payload, dict) or not isinstance(payload.get("data", []), list):
+            raise ProviderError(f"finnhub: insider schema violation for {ticker}")
         rows: list[dict[str, Any]] = []
         for tx in payload.get("data", []):
+            if not isinstance(tx, dict):
+                raise ProviderError(f"finnhub: insider schema violation for {ticker}")
             rows.append(
                 {
                     "ticker": ticker.upper(),
@@ -138,11 +162,13 @@ class FinnhubProvider(DataProvider):
         today = datetime.now(tz=UTC).date()
         payload = await self._get_json(
             "/api/v1/calendar/earnings",
-            symbol=ticker.upper(),
-            _from=today.isoformat(),
-            to=f"{today.year + 1}-12-31",
+            {"symbol": ticker.upper(), "from": today.isoformat(), "to": f"{today.year + 1}-12-31"},
         )
-        events = payload.get("earningsCalendar", [])
+        if not isinstance(payload, dict) or not isinstance(
+            payload.get("earningsCalendar", []), list
+        ):
+            raise ProviderError(f"finnhub: calendar schema violation for {ticker}")
+        events = [e for e in payload.get("earningsCalendar", []) if isinstance(e, dict)]
         # Skip events without a parseable date — an undated event would
         # fail downstream validation; the next dated event is the answer.
         dated = [event for event in events if event.get("date")]
@@ -160,7 +186,9 @@ class FinnhubProvider(DataProvider):
 
     async def get_peers(self, ticker: str) -> list[str]:
         """Return peer tickers for ``ticker``."""
-        payload = await self._get_json("/api/v1/stock/peers", symbol=ticker.upper())
+        payload = await self._get_json("/api/v1/stock/peers", {"symbol": ticker.upper()})
+        if not isinstance(payload, list):
+            raise ProviderError(f"finnhub: peers schema violation for {ticker}")
         if not payload:
             raise NoDataError(f"finnhub: no peers for {ticker}")
         return [str(peer) for peer in payload]

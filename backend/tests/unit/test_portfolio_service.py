@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import numpy as np
+import pytest
 from app.db.models import Company, PriceDaily
 from app.portfolio.service import _price_matrix
 
@@ -147,3 +148,45 @@ async def test_price_matrix_aligns_on_holiday_intersection(
     # 30 days minus the two distinct holidays = 28 common days, minus one
     # more for the returns differencing = 27 observations.
     assert matrix.shape == (2, 27)
+
+
+def test_historical_means_are_pulled_halfway_to_the_cross_sectional_mean() -> None:
+    """A +80% trailing winner must not dominate μ: sample means are noisy (§4.4)."""
+    import numpy as np
+    from app.portfolio.service import shrink_historical_mean
+
+    hist = np.array([0.80, 0.10, 0.00, -0.10])
+
+    shrunk = shrink_historical_mean(hist)
+
+    assert shrunk == pytest.approx([0.50, 0.15, 0.10, 0.05])  # mean 0.20
+    assert shrunk.mean() == pytest.approx(hist.mean())
+
+
+async def test_a_short_history_ticker_does_not_shrink_everyone_elses_window(
+    db_session: AsyncSession,
+) -> None:
+    """One recent IPO must not cut the covariance window of the whole pool to 20 days."""
+    base = date.today()
+    for ticker, days in (("LONG1", 300), ("LONG2", 300), ("IPO", 25)):
+        db_session.add(Company(ticker=ticker, name=ticker, currency="USD"))
+        for offset in range(days):
+            close = Decimal(str(100 + (offset % 9) + (1 if ticker == "LONG2" else 0)))
+            db_session.add(
+                PriceDaily(
+                    ticker=ticker,
+                    date=base - timedelta(days=offset),
+                    open=close,
+                    high=close,
+                    low=close,
+                    close=close,
+                    adj_close=close,
+                    volume=1,
+                )
+            )
+    await db_session.commit()
+
+    matrix, kept = await _price_matrix(db_session, ["LONG1", "LONG2", "IPO"])
+
+    assert kept == ["LONG1", "LONG2"]
+    assert matrix.shape[1] >= 250

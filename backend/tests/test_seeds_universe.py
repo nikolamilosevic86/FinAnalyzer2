@@ -444,3 +444,39 @@ async def test_sp500_entry_date_is_stored_and_cleared_for_leavers(db_session: As
     assert nvda is not None and msft is not None
     assert nvda.sp500_added == date(2001, 11, 30)
     assert msft.sp500_added is None
+
+
+class _ListedEuropean:
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self._rows = rows
+
+    async def get_constituents(self) -> list[dict[str, Any]]:
+        return self._rows
+
+
+async def test_a_company_that_leaves_the_dax_loses_the_flag(db_session: AsyncSession) -> None:
+    """Flags come from the current lists only: both lists merge, stale flags clear."""
+    sp500 = StubSP500([])
+    both = _ListedEuropean(
+        [
+            {"ticker": "ZAL.DE", "name": "Zalando", "index": "dax", "currency": "EUR"},
+            {"ticker": "SAP.DE", "name": "SAP", "index": "dax", "currency": "EUR"},
+            {"ticker": "SAP.DE", "name": "SAP", "index": "eurostoxx50", "currency": "EUR"},
+        ]
+    )
+    await seed_universe(db_session, edgar=StubEdgar(), european=both, sp500=sp500)
+    later = _ListedEuropean(
+        [
+            {"ticker": "ZAL.DE", "name": "Zalando", "index": "eurostoxx50", "currency": "EUR"},
+            {"ticker": "SAP.DE", "name": "SAP", "index": "dax", "currency": "EUR"},
+            {"ticker": "SAP.DE", "name": "SAP", "index": "eurostoxx50", "currency": "EUR"},
+        ]
+    )
+
+    await seed_universe(db_session, edgar=StubEdgar(), european=later, sp500=sp500)
+    zal = await db_session.get(Company, "ZAL.DE")
+    sap = await db_session.get(Company, "SAP.DE")
+
+    assert zal is not None and sap is not None
+    assert (zal.is_dax, zal.is_eurostoxx50) == (False, True)
+    assert (sap.is_dax, sap.is_eurostoxx50) == (True, True)

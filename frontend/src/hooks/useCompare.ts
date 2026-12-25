@@ -13,7 +13,9 @@ export function useCompare(tickers: string[]): UseQueryResult<CompareResponse> {
     queryKey: ["compare", tickers],
     queryFn: async () => {
       const query = new URLSearchParams({ tickers: tickers.join(",") });
-      const response = await fetchWithRetry(`/api/v1/compare?${query.toString()}`);
+      const response = await fetchWithRetry(
+        `/api/v1/compare?${query.toString()}`,
+      );
       return (await response.json()) as CompareResponse;
     },
     enabled: tickers.length >= 2 && tickers.length <= 4,

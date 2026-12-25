@@ -100,7 +100,7 @@ def test_error_type_maps_to_exception_class(client: TestClient) -> None:
 
 def test_correlation_id_set_on_every_response(client: TestClient) -> None:
     """Every response (2xx included) carries X-Correlation-ID."""
-    for path in ("/healthz", "/api/v1/nonexistent", "/_probe/provider-error"):
+    for path in ("/healthz", "/api/v1/nonexistent", "/_probe/provider-error", "/_probe/unhandled"):
         response = client.get(path)
         correlation_id = response.headers.get("x-correlation-id")
         assert correlation_id, f"{path} missing X-Correlation-ID"
@@ -135,3 +135,30 @@ def test_validation_errors_are_problem_json(client: TestClient) -> None:
     payload = response.json()
     assert payload["type"] == "https://finanalyzer2.dev/errors/invalid-input"
     assert payload["status"] == 422
+
+
+def test_unhandled_error_body_id_matches_header_and_log(
+    client: TestClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A 500 is the case support needs the ID for: body, header and log must agree."""
+    from app.core.logging import configure_logging
+
+    configure_logging("INFO")
+    response = client.get("/_probe/unhandled")
+
+    assert response.status_code == 500
+    correlation_id = response.headers.get("x-correlation-id")
+    assert correlation_id
+    assert response.json()["correlation_id"] == correlation_id
+    log = capsys.readouterr().out
+    assert "unhandled_exception" in log
+    assert correlation_id in log
+    assert "secret_table" not in response.text
+
+
+def test_validation_errors_list_the_offending_fields(client: TestClient) -> None:
+    response = client.get("/api/v1/ranking", params={"page_size": 5000})
+
+    fields = response.json()["fields"]
+    assert [f["field"] for f in fields] == ["page_size"]
+    assert "5000" not in response.text  # the input is never echoed

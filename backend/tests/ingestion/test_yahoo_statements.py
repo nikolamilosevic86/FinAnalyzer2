@@ -387,3 +387,20 @@ async def test_invalid_symbol_is_rejected_before_any_request(symbol: str) -> Non
     with pytest.raises(ProviderError):
         await _provider(handler).get_statements(symbol)
     assert calls == []
+
+
+async def test_a_fiscal_year_ending_in_early_january_belongs_to_the_prior_year() -> None:
+    payload = _sap()
+    _result(payload, "annualNetIncome")["annualNetIncome"] = [
+        _observation("2022-01-01", 200.0),
+        _observation("2022-12-31", 300.0),
+    ]
+    body = json.dumps(payload)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body)
+
+    rows = await _provider(handler).get_statements("SAP.DE")
+
+    assert _row(rows, "FY2021", "income")["values"]["NetIncomeLoss"] == 200.0
+    assert _row(rows, "FY2022", "income")["values"]["NetIncomeLoss"] == 300.0

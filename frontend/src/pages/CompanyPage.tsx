@@ -38,6 +38,8 @@ import { addCandidate, isCandidate, removeCandidate } from "../lib/candidates";
 
 interface CompanyPageProps {
   ticker: string;
+  /** Open the Compare view with these tickers (peer table). */
+  onCompare?: (tickers: string[]) => void;
 }
 
 /** 52-week range bar with the current price marker. */
@@ -79,7 +81,7 @@ function RangeBar({
   );
 }
 
-export function CompanyPage({ ticker }: CompanyPageProps) {
+export function CompanyPage({ ticker, onCompare }: CompanyPageProps) {
   const query = useCompany(ticker);
   const breakdown = useScoreBreakdown(ticker);
   const [onWatchlist, setOnWatchlist] = useState(() => isOnWatchlist(ticker));
@@ -332,7 +334,7 @@ export function CompanyPage({ ticker }: CompanyPageProps) {
       <AnalysisTabs ticker={profile.ticker} />
 
       {/* Section 9: peers */}
-      <PeerPanel ticker={profile.ticker} />
+      <PeerPanel ticker={profile.ticker} onCompare={onCompare} />
     </div>
   );
 }

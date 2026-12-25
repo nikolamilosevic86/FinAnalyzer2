@@ -33,7 +33,9 @@ async def test_news_parses_fields() -> None:
     """Company news maps to the news-item shape with schema validation."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        assert "token=test-token" in str(request.url)
+        # The token travels in a header so it never lands in request-URL logs.
+        assert request.headers["x-finnhub-token"] == "test-token"
+        assert "token" not in request.url.params
         return httpx.Response(200, json=FINNHUB_NEWS)
 
     provider = _provider(handler)
@@ -142,3 +144,50 @@ async def test_requires_token() -> None:
     """Constructing without a token raises — no accidental anonymous calls."""
     with pytest.raises(ValueError, match="token"):
         FinnhubProvider(api_key="")
+
+
+async def test_news_window_uses_the_from_parameter_finnhub_expects() -> None:
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(dict(request.url.params))
+        return httpx.Response(200, json=FINNHUB_NEWS)
+
+    await _provider(handler).get_news("NVDA")
+
+    assert "from" in seen and "_from" not in seen
+
+
+async def test_transport_errors_are_provider_errors_so_the_chain_falls_back() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("timed out")
+
+    with pytest.raises(ProviderError):
+        await _provider(handler).get_news("NVDA")
+
+
+@pytest.mark.parametrize(
+    ("method", "body"),
+    [
+        ("get_analyst_data", {"error": "unexpected"}),
+        ("get_news", {"error": "unexpected"}),
+        ("get_news", [{"id": 1, "headline": "h", "url": "https://x"}]),
+        ("get_insider_tx", ["not", "a", "dict"]),
+        ("get_calendar", ["not", "a", "dict"]),
+        ("get_peers", {"error": "unexpected"}),
+    ],
+)
+async def test_malformed_payloads_are_provider_errors(method: str, body: Any) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=body)
+
+    with pytest.raises(ProviderError):
+        await getattr(_provider(handler), method)("NVDA")
+
+
+async def test_invalid_json_is_a_provider_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"<html>")
+
+    with pytest.raises(ProviderError):
+        await _provider(handler).get_peers("NVDA")

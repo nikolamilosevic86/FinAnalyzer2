@@ -91,26 +91,36 @@ export function AnalystPanel({ ticker, currency }: AnalystPanelProps) {
       >
         {query.isLoading ? (
           <Skeleton className="h-40 w-full rounded-2xl" />
-        ) : !data || !data.consensus ? (
+        ) : !data ||
+          (!data.consensus &&
+            data.distribution === null &&
+            data.mean_target === null &&
+            data.analyst_count === null) ? (
           <EmptyState height={160} icon={<Persons className="size-5" />}>
             {data?.reason ?? "No analyst data available yet."}
           </EmptyState>
         ) : (
           <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center gap-2">
-              <Chip
-                size="lg"
-                variant="soft"
-                color={
-                  CONSENSUS_COLOR[
-                    data.consensus.replace(/\s+/g, "_").toLowerCase()
-                  ] ?? "default"
-                }
-              >
-                <span className="font-semibold capitalize">
-                  {data.consensus.replace(/_/g, " ")}
+              {data.consensus ? (
+                <Chip
+                  size="lg"
+                  variant="soft"
+                  color={
+                    CONSENSUS_COLOR[
+                      data.consensus.replace(/\s+/g, "_").toLowerCase()
+                    ] ?? "default"
+                  }
+                >
+                  <span className="font-semibold capitalize">
+                    {data.consensus.replace(/_/g, " ")}
+                  </span>
+                </Chip>
+              ) : (
+                <span className="text-muted text-sm">
+                  Consensus: N/A — not reported
                 </span>
-              </Chip>
+              )}
               {data.analyst_count !== null && (
                 <span className="text-muted num text-sm">
                   {data.analyst_count} analysts

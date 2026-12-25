@@ -31,9 +31,11 @@ import { SectionCard } from "../ui/SectionCard";
 
 interface PeerPanelProps {
   ticker: string;
+  /** Open Compare with these tickers; without it the Compare buttons are hidden. */
+  onCompare?: ((tickers: string[]) => void) | undefined;
 }
 
-export function PeerPanel({ ticker }: PeerPanelProps) {
+export function PeerPanel({ ticker, onCompare }: PeerPanelProps) {
   const query = usePeers(ticker);
 
   if (query.isError) {
@@ -146,14 +148,17 @@ export function PeerPanel({ ticker }: PeerPanelProps) {
                       </td>
                       <td className="num text-muted">#{peer.rank}</td>
                       <td className="text-right">
-                        <Button
-                          size="sm"
-                          variant="tertiary"
-                          aria-label={`send ${peer.ticker} to compare`}
-                        >
-                          <ScalesBalanced className="size-3.5" />
-                          Compare
-                        </Button>
+                        {onCompare && (
+                          <Button
+                            size="sm"
+                            variant="tertiary"
+                            aria-label={`send ${peer.ticker} to compare`}
+                            onPress={() => onCompare([ticker, peer.ticker])}
+                          >
+                            <ScalesBalanced className="size-3.5" />
+                            Compare
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   ))}

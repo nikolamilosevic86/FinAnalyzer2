@@ -213,15 +213,19 @@ async def get_portfolio(
     weights = {holding.ticker: float(holding.weight) for holding in holdings}
     metric_dict: dict[str, float] = {}
     binding: list[str] | None = None
+    explanation: str | None = None
     if metrics is not None:
-        metric_dict = {
-            "exp_return": float(metrics.exp_return) if metrics.exp_return is not None else 0.0,
-            "exp_vol": float(metrics.exp_vol) if metrics.exp_vol is not None else 0.0,
-            "sharpe": float(metrics.sharpe) if metrics.sharpe is not None else 0.0,
-            "effective_n": (float(metrics.effective_n) if metrics.effective_n is not None else 0.0),
+        # A metric that was not stored is left out (N/A), never reported as 0.
+        stored = {
+            "exp_return": metrics.exp_return,
+            "exp_vol": metrics.exp_vol,
+            "sharpe": metrics.sharpe,
+            "effective_n": metrics.effective_n,
         }
+        metric_dict = {name: float(value) for name, value in stored.items() if value is not None}
         payload = metrics.binding_constraints_json or {}
         binding = payload.get("binding")
+        explanation = payload.get("explanation")
     return PortfolioDetailResponse(
         portfolio_id=row.portfolio_id,
         created_at=row.created_at.isoformat(),
@@ -229,6 +233,7 @@ async def get_portfolio(
         weights=weights,
         metrics=metric_dict,
         binding_constraints=binding,
+        explanation=explanation,
     )
 
 

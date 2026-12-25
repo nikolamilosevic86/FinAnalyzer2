@@ -202,6 +202,9 @@ describe("usePipeline", () => {
       client.setQueryData(["company-prices", "AAPL", 365], []);
       client.setQueryData(["portfolio-list"], []);
       client.setQueryData(["ml"], { effective: true });
+      client.setQueryData(["news", "AAPL", 30], { items: [] });
+      client.setQueryData(["sentiment-series", "AAPL", 90], { points: [] });
+      client.setQueryData(["compare", "AAPL,MSFT"], { rows: [] });
       return renderHook(() => usePipeline(), { wrapper });
     }
 
@@ -225,6 +228,10 @@ describe("usePipeline", () => {
       expect(isInvalidated(["company", "AAPL"])).toBe(true);
       expect(isInvalidated(["company-prices", "AAPL", 365])).toBe(true);
       expect(isInvalidated(["ml"])).toBe(true); // the full run retrains the model
+      // The run also downloads news, rescoring sentiment and the compare metrics.
+      expect(isInvalidated(["news", "AAPL", 30])).toBe(true);
+      expect(isInvalidated(["sentiment-series", "AAPL", 90])).toBe(true);
+      expect(isInvalidated(["compare", "AAPL,MSFT"])).toBe(true);
       expect(isInvalidated(["portfolio-list"])).toBe(false);
     });
 

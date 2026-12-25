@@ -127,26 +127,31 @@ def _aspect_profile(
     }
 
 
+_VOLUME_MIN_SD = 1.0
+
+
 def _volume_zscore(items: list[dict[str, Any]], as_of: datetime) -> float | None:
-    """Article-count z-score of the last day vs. the 30-day daily baseline."""
-    cutoff = as_of - timedelta(days=_VOLUME_BASELINE_DAYS)
-    per_day: dict[str, int] = {}
+    """Article-count z-score of today vs. the previous 30 calendar days.
+
+    The baseline counts every calendar day, including days without articles
+    (leaving them out inflates the mean and hides spikes), and excludes today.
+    None when fewer than two days of the window had any article.
+    """
+    today = as_of.date()
+    first = today - timedelta(days=_VOLUME_BASELINE_DAYS)
+    per_day: dict[Any, int] = {}
     for item in items:
-        if item["published_at"] < cutoff:
-            continue
-        day = item["published_at"].date().isoformat()
-        per_day[day] = per_day.get(day, 0) + 1
+        day = item["published_at"].date()
+        if first <= day <= today:
+            per_day[day] = per_day.get(day, 0) + 1
     if len(per_day) < 2:
         return None
-    counts = list(per_day.values())
-    mean = sum(counts) / len(counts)
-    variance = sum((c - mean) ** 2 for c in counts) / len(counts)
-    sd = variance**0.5
-    if sd == 0:
-        return 0.0
-    today = as_of.date().isoformat()
-    today_count = per_day.get(today, 0)
-    return float((today_count - mean) / sd)
+    baseline = [per_day.get(first + timedelta(days=i), 0) for i in range(_VOLUME_BASELINE_DAYS)]
+    mean = sum(baseline) / len(baseline)
+    sd = (sum((c - mean) ** 2 for c in baseline) / len(baseline)) ** 0.5
+    # Floor the spread at one article/day: a perfectly flat baseline must still let a
+    # real spike register, and tiny spreads must not turn one extra article into 5σ.
+    return float((per_day.get(today, 0) - mean) / max(sd, _VOLUME_MIN_SD))
 
 
 def aggregate_company_sentiment(

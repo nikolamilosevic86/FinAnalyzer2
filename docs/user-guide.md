@@ -47,7 +47,7 @@ Clicking any row opens the company page. Sections, top to bottom:
 10. **Peers** — peer companies with their composite scores for relative standing.
 11. **Analysis** — short-term (1–3 months) and long-term (12 months) written analysis, rule-based from the structured data (optionally AI-polished, always labeled).
 
-**What the models said:** where multiple models apply (Random Forest reference + gradient-boosted challenger), both outputs are shown with confidence — disagreement is displayed, not hidden.
+**What the models said:** the ML pillar shows the Random Forest's probability, label and top SHAP contributions. The pillar can show several models side by side with their disagreement, but v1 ships one model (a gradient-boosted challenger was tested and gave no reliable gain, see [ML pipeline](ml-pipeline.md)).
 
 ## 4. Watchlist
 
@@ -97,7 +97,7 @@ A guided wizard that turns the ranked universe into a diversified portfolio usin
 ### How the optimizer works
 
 1. **Candidate pool** — tickers passing data-quality gates: ≥ 3 years of daily prices, complete composite score, liquidity floor.
-2. **Expected returns μ** — raw historical mean returns are too noisy to optimize on. v1 blends two signals: shrunk historical annualized return and a **score-implied return** (composite score mapped to forward return via the walk-forward backtest's score→return relationship).
+2. **Expected returns μ** — raw historical mean returns are too noisy to optimize on. v1 blends two signals 50/50: the historical annualized return shrunk halfway toward the candidates' average (so last year's big winners don't dominate) and a **score-implied return** (composite score mapped to forward return via the walk-forward backtest's score→return relationship).
 3. **Covariance Σ** — daily returns over 3 years with **Ledoit–Wolf shrinkage** toward a constant-correlation target; the raw sample covariance is singular/noisy at this N.
 4. **Optimization** (long-only convex QP):
 

@@ -462,6 +462,23 @@ describe("AnalystPanel", () => {
     expect(screen.getByText(/12 analysts/)).toBeTruthy();
   });
 
+  it("shows the distribution even when the provider gave no consensus label", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ ...ANALYSTS, consensus: null }), {
+            status: 200,
+          }),
+        ),
+      ),
+    );
+    renderWithClient(<AnalystPanel ticker="AAPL" currency="USD" />);
+    await waitFor(() => {
+      expect(screen.getByText(/mean target \$120\.00/)).toBeTruthy();
+    });
+  });
+
   it("flags low coverage under 5 analysts", async () => {
     vi.stubGlobal(
       "fetch",
@@ -504,7 +521,7 @@ describe("ExecutivesPanel", () => {
 describe("PeerPanel", () => {
   it("renders peer chips and the mini-table with scores", async () => {
     mockCompanyFetch();
-    renderWithClient(<PeerPanel ticker="AAPL" />);
+    renderWithClient(<PeerPanel ticker="AAPL" onCompare={() => undefined} />);
     await waitFor(() => {
       expect(screen.getAllByText("MSFT").length).toBeGreaterThan(0);
     });
@@ -512,6 +529,28 @@ describe("PeerPanel", () => {
     expect(
       screen.getByRole("button", { name: /send msft to compare/i }),
     ).toBeTruthy();
+  });
+
+  it("sends the company and the peer to Compare", async () => {
+    mockCompanyFetch();
+    const onCompare = vi.fn();
+    renderWithClient(<PeerPanel ticker="AAPL" onCompare={onCompare} />);
+    const button = await screen.findByRole("button", {
+      name: /send msft to compare/i,
+    });
+    fireEvent.click(button);
+    expect(onCompare).toHaveBeenCalledWith(["AAPL", "MSFT"]);
+  });
+
+  it("hides the Compare buttons when there is nowhere to send them", async () => {
+    mockCompanyFetch();
+    renderWithClient(<PeerPanel ticker="AAPL" />);
+    await waitFor(() => {
+      expect(screen.getAllByText("MSFT").length).toBeGreaterThan(0);
+    });
+    expect(
+      screen.queryByRole("button", { name: /send msft to compare/i }),
+    ).toBeNull();
   });
 });
 
@@ -532,5 +571,33 @@ describe("AnalysisTabs", () => {
     });
     expect(screen.getByText(/0\.81/)).toBeTruthy();
     expect(screen.getByText(/not predictions or advice/i)).toBeTruthy();
+  });
+
+  it("shows N/A instead of a neutral 0 when no news was scored", async () => {
+    const empty = {
+      ...ANALYSIS,
+      short_term: {
+        ...ANALYSIS.short_term,
+        sentiment_snapshot: {
+          recency_weighted: 0,
+          momentum: null,
+          risk_flag: false,
+          low_coverage: true,
+          pillar_score: 50,
+          coverage_count: 0,
+        },
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(new Response(JSON.stringify(empty), { status: 200 })),
+      ),
+    );
+    renderWithClient(<AnalysisTabs ticker="AAPL" />);
+    await waitFor(() => {
+      expect(screen.getByText(/no scored news/i)).toBeTruthy();
+    });
+    expect(screen.queryByText(/recency-weighted/)).toBeNull();
   });
 });

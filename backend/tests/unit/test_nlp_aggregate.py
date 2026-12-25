@@ -291,3 +291,14 @@ def test_result_shape() -> None:
     )
     assert result.coverage_count == 10
     assert result.pillar_score == 55.0
+
+
+def test_volume_spike_counts_quiet_days_in_the_baseline() -> None:
+    """Four 1-article days in a month then 10 today is a spike: zero days are data."""
+    items = [_scored_item(days_ago=float(day), doc_score=0.0) for day in (3, 9, 15, 21)]
+    items.extend(_scored_item(days_ago=0.0, doc_score=0.0) for _ in range(10))
+
+    result = aggregate_company_sentiment(items, as_of=_NOW)
+
+    assert result.volume_zscore is not None
+    assert result.volume_zscore > 4.0

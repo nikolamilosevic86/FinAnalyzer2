@@ -67,7 +67,7 @@ Every non-2xx response is RFC 7807 `application/problem+json` with a stable `typ
 |---|---|
 | Frontend | React 19 + TypeScript, Vite, **HeroUI v3** (Tailwind v4), TanStack Query/Virtual, Recharts |
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2.0 + Alembic, Pydantic v2 |
-| ML / NLP | scikit-learn, LightGBM, SHAP, transformers (FinBERT), scipy SLSQP |
+| ML / NLP | scikit-learn (Random Forest), SHAP, transformers (FinBERT), scipy SLSQP |
 | Data | PostgreSQL, SEC EDGAR (XBRL bulk), Finnhub, yfinance — **free tiers only** |
 | Deployment | **Podman** (rootless containers), `podman-compose` |
 
@@ -139,7 +139,7 @@ python3.12 -m venv .venv
 make lint        # ruff check
 make typecheck   # mypy --strict
 make test-cov    # pytest with >= 70% coverage gate
-make run         # uvicorn on http://127.0.0.1:8000 (docs at /docs)
+make run         # uvicorn on http://127.0.0.1:8001 (docs at /docs; the vite dev server proxies /api here)
 
 # One-time data backfills (live vendor calls — never in CI):
 .venv/bin/python scripts/backfill_prices.py            # full price history

@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
-async def _seed_universe(session: AsyncSession, n: int = 8) -> None:
+async def _seed_universe(session: AsyncSession, n: int = 8, fx_age_days: int = 0) -> None:
     """Seed n scored companies with prices and fundamentals."""
     for i in range(n):
         ticker = f"T{i:02d}"
@@ -65,7 +65,9 @@ async def _seed_universe(session: AsyncSession, n: int = 8) -> None:
             )
         )
     # EURUSD rate for the currency-aware liquidity floor.
-    session.add(FxRate(pair="EURUSD", date=date.today(), rate=Decimal("1.08")))
+    session.add(
+        FxRate(pair="EURUSD", date=date.today() - timedelta(days=fx_age_days), rate=Decimal("1.08"))
+    )
     await session.commit()
     await run_scoring(
         session,
@@ -86,7 +88,8 @@ def test_optimize_returns_weights_metrics_frontier_explanation(
     payload = response.json()
 
     assert payload["portfolio_id"]
-    assert len(payload["weights"]) == 5
+    assert len(payload["weights"]) + len(payload.get("dropped") or []) == 5
+    assert all(weight > 0 for weight in payload["weights"].values())
     assert sum(payload["weights"].values()) == pytest_approx_one()
     assert "exp_return" in payload["metrics"]
     assert "exp_vol" in payload["metrics"]
@@ -125,6 +128,7 @@ def test_saved_portfolio_roundtrip(client: TestClient, db_session: AsyncSession)
     assert body["portfolio_id"] == portfolio_id
     assert body["weights"] == created.json()["weights"]
     assert body["metrics"] == created.json()["metrics"]
+    assert body["explanation"] == created.json()["explanation"]
 
     frontier = client.get(f"/api/v1/portfolio/{portfolio_id}/frontier")
     assert frontier.status_code == 200
@@ -216,11 +220,14 @@ def test_optimize_returns_holdings_with_sector_and_risk_contribution(
         json={"n_assets": 5, "universe": "all"},
     )
     assert response.status_code == 200
-    holdings = response.json()["holdings"]
-    assert len(holdings) == 5
+    body = response.json()
+    holdings = body["holdings"]
+    # Names dropped below the minimum weight are listed in `dropped`, not as 0% holdings.
+    assert len(holdings) + len(body.get("dropped") or []) == 5
+    assert {h["ticker"] for h in holdings} == set(body["weights"])
     for holding in holdings:
         assert holding["ticker"]
-        assert 0.0 <= holding["weight"] <= 0.25
+        assert 0.0 < holding["weight"] <= 0.25
         assert holding["sector"] is not None  # seeded with Sector0–2
         # A negative contribution is legitimate: a diversifying position
         # that reduces total portfolio risk (w_i·(Σw)_i < 0). With negative
@@ -243,9 +250,24 @@ def test_optimize_returns_correlation_matrix(client: TestClient, db_session: Asy
     correlation = response.json()["correlation"]
     assert set(correlation["tickers"]) == set(response.json()["weights"])
     matrix = correlation["matrix"]
-    assert len(matrix) == 5
+    held = len(correlation["tickers"])
+    assert len(matrix) == held
     for i, row in enumerate(matrix):
-        assert len(row) == 5
+        assert len(row) == held
         assert row[i] == pytest.approx(1.0, abs=1e-9)  # unit diagonal
         for value in row:
             assert -1.0 <= value <= 1.0
+
+
+def test_the_latest_recent_fx_rate_is_used_on_weekends_and_before_the_daily_sync(
+    client: TestClient, db_session: AsyncSession
+) -> None:
+    """FX syncs once on weekday evenings: yesterday's rate is still the right one."""
+    asyncio.run(_seed_universe(db_session, n=8, fx_age_days=3))
+    response = client.post(
+        "/api/v1/portfolio/optimize",
+        json={"n_assets": 5, "universe": "all", "min_adv_usd": 1_000_000},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["fx_rates_used"].get("EURUSD") == 1.08

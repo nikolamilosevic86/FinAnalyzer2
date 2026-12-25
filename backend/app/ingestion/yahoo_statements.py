@@ -19,7 +19,7 @@ import json
 import math
 import re
 import time
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, TypeGuard
 
 import httpx
@@ -77,6 +77,16 @@ _REQUESTED_TYPES = tuple(
 def _is_number(value: Any) -> TypeGuard[int | float]:
     """True for real numbers (ints/floats, not bools)."""
     return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+# A fiscal year ending this close after New Year belongs to the previous year
+# (52/53-week years), matching the EDGAR provider.
+_FISCAL_YEAR_END_SLACK_DAYS = 7
+
+
+def _fiscal_year(end: date) -> int:
+    """Fiscal year of a period ending on ``end``."""
+    return (end - timedelta(days=_FISCAL_YEAR_END_SLACK_DAYS)).year
 
 
 class _Observation:
@@ -200,9 +210,10 @@ class YahooStatementsProvider(DataProvider):
                     obs = _parse_observation(item)
                     if obs is None:
                         continue
-                    current = by_year.get(obs.as_of.year)
+                    year = _fiscal_year(obs.as_of)
+                    current = by_year.get(year)
                     if current is None or obs.as_of > current.as_of:
-                        by_year[obs.as_of.year] = obs
+                        by_year[year] = obs
         return indexed
 
     async def get_statements(self, ticker: str) -> list[dict[str, Any]]:

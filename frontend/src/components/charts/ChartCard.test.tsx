@@ -32,9 +32,13 @@ describe("ChartCard chrome", () => {
         yKey="value"
       />,
     );
-    expect(screen.getByRole("heading", { name: "Price history" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Price history" }),
+    ).toBeInTheDocument();
     expect(screen.getByText(/as of 2026-12-21/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /how to read/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /how to read/i }),
+    ).toBeInTheDocument();
   });
 
   it("shows the ARIA label on the chart region", () => {
@@ -48,7 +52,9 @@ describe("ChartCard chrome", () => {
         ariaLabel="Price history for Apple"
       />,
     );
-    expect(screen.getByRole("img", { name: "Price history for Apple" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", { name: "Price history for Apple" }),
+    ).toBeInTheDocument();
   });
 
   it("shows a loading skeleton while data is pending", () => {
@@ -68,7 +74,13 @@ describe("ChartCard chrome", () => {
 
   it("shows empty-state text when there is no data", () => {
     render(
-      <ChartCard title="Price history" asOf={null} points={[]} xKey="date" yKey="value" />,
+      <ChartCard
+        title="Price history"
+        asOf={null}
+        points={[]}
+        xKey="date"
+        yKey="value"
+      />,
     );
     expect(screen.getByText(/no data available/i)).toBeInTheDocument();
   });
@@ -112,10 +124,19 @@ describe("ChartCard chrome", () => {
 
 describe("DataTableFallback", () => {
   it("exposes the underlying points as a visually-hidden table", () => {
-    render(<DataTableFallback caption="Price history" points={POINTS} xKey="date" yKey="value" />);
+    render(
+      <DataTableFallback
+        caption="Price history"
+        points={POINTS}
+        xKey="date"
+        yKey="value"
+      />,
+    );
     const table = screen.getByRole("table", { hidden: true });
     expect(table).toHaveClass("sr-only");
-    expect(screen.getAllByRole("row", { hidden: true })).toHaveLength(POINTS.length + 1);
+    expect(screen.getAllByRole("row", { hidden: true })).toHaveLength(
+      POINTS.length + 1,
+    );
   });
 });
 
@@ -139,7 +160,13 @@ describe("LTTB downsampling", () => {
     // The setup stub reports matches: false → attribute is "false"; the
     // component reads the media query at render time (no CSS animation).
     render(
-      <ChartCard title="Price" asOf="2026-12-21" points={POINTS} xKey="date" yKey="value" />,
+      <ChartCard
+        title="Price"
+        asOf="2026-12-21"
+        points={POINTS}
+        xKey="date"
+        yKey="value"
+      />,
     );
     const region = screen.getByRole("img");
     expect(region).toHaveAttribute("data-reduced-motion", "false");
@@ -152,7 +179,9 @@ describe("ChartErrorBoundary", () => {
   }
 
   it("catches a throwing child and offers Retry", async () => {
-    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const consoleSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
     const onRetry = vi.fn();
     render(
       <ChartErrorBoundary title="Price" onRetry={onRetry}>
@@ -182,7 +211,13 @@ describe("Recharts-only rule", () => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(256);
     render(
-      <ChartCard title="Price" asOf="2026-12-21" points={POINTS} xKey="date" yKey="value" />,
+      <ChartCard
+        title="Price"
+        asOf="2026-12-21"
+        points={POINTS}
+        xKey="date"
+        yKey="value"
+      />,
     );
     await waitFor(
       () => {

@@ -16,4 +16,4 @@ test-cov:
 	.venv/bin/pytest --cov=app --cov-report=term-missing --cov-fail-under=70
 
 run:
-	.venv/bin/uvicorn app.main:app --reload --port 8000
+	.venv/bin/uvicorn app.main:get_app --factory --reload --host 127.0.0.1 --port 8001

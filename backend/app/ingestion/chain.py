@@ -91,6 +91,7 @@ class ProviderChain:
     async def _call(self, method_name: str, args: tuple[Any, ...]) -> Any:
         """Invoke ``method_name`` on the first provider that succeeds."""
         last_error: ProviderError | None = None
+        outage: ProviderError | None = None
         for provider in self._providers:
             state = self._states[provider.name]
             if self._is_open(state):
@@ -107,12 +108,14 @@ class ProviderChain:
                 continue
             except ProviderError as exc:
                 self._record_failure(provider)
-                last_error = exc
+                last_error = outage = exc
                 continue
             self._record_success(provider)
             return result
         message = f"all providers failed for {method_name}{args}"
-        raise last_error or ProviderError(message)
+        # If any provider had an outage, the answer is not a definitive "no data":
+        # surface the outage so callers retry instead of treating it as final.
+        raise outage or last_error or ProviderError(message)
 
     # Typed wrappers: each casts the Any from _call to the domain's shape.
 

@@ -14,8 +14,9 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY pyproject.toml ./
+COPY pyproject.toml alembic.ini ./
 COPY app ./app
+COPY migrations ./migrations
 
 # Set --build-arg INSTALL_NLP=true to bundle torch/transformers for FinBERT sentiment.
 ARG INSTALL_NLP=false
@@ -31,4 +32,6 @@ USER appuser
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:get_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+# Bring the schema to head before serving (idempotent; the worker waits for the API).
+# Binding 0.0.0.0 is container-internal; the compose file publishes on 127.0.0.1 only.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:get_app --factory --host 0.0.0.0 --port 8000"]

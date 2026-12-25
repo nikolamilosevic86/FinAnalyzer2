@@ -8,9 +8,15 @@ Benjamin Graham's *revised* formula:
 - g: expected 7–10y EPS growth (%), **capped to [−5, +15]** — the 2g term
   explodes for high-growth names and Graham warned against projecting fast
   growth far out.
-- Y: current AAA corporate bond yield (FRED ``AAA``); European names use
-  the same US baseline (documented simplification, §6.6).
-- EPS ≤ 0 → N/A with reason (no fabricated value).
+- Y: current AAA corporate bond yield (FRED ``AAA``), **floored at 4.4%**
+  (Graham's baseline — a low-rate regime would otherwise inflate V without
+  bound); European names use the same US baseline (documented
+  simplification, §6.6).
+- EPS ≤ 0 → N/A with reason (no fabricated value); a non-positive V (only
+  possible when g < −4.25) is also N/A — MoS of a negative V is meaningless.
+- Without a growth estimate g = 0 (the zero-growth base). No free source
+  supplies a 7–10y growth estimate in v1, so every name is currently valued
+  as zero-growth (a conservative choice: growers look less undervalued).
 
 Pillar score: MoS = (V − price)/V mapped monotonically to 0–100
 (+50% → 100, 0 → 50, −50% → 0, linear between, clamped outside). Raw V,
@@ -63,8 +69,12 @@ def graham_intrinsic_value(*, eps: float, growth_g: float, bond_yield_y: float) 
     if bond_yield_y <= 0:
         message = f"bond_yield_y must be positive, got {bond_yield_y}"
         raise ValueError(message)
-    g = min(max(growth_g, _GROWTH_MIN), _GROWTH_MAX)
-    return eps * (GRAHAM_BASE_PE + 2 * g) * YIELD_BASELINE / bond_yield_y
+    return eps * (GRAHAM_BASE_PE + 2 * cap_growth(growth_g)) * YIELD_BASELINE / bond_yield_y
+
+
+def cap_growth(growth_g: float) -> float:
+    """Clamp expected growth (%) to the design guardrail [−5, +15]."""
+    return min(max(growth_g, _GROWTH_MIN), _GROWTH_MAX)
 
 
 def margin_of_safety(*, intrinsic_v: float, price: float) -> float:
@@ -112,8 +122,8 @@ def compute_graham_pillar(
     Args:
         eps: TTM diluted EPS (None/≤ 0 → N/A with reason).
         growth_g: Expected growth % (None → 0, the zero-growth base).
-        bond_yield_y: AAA yield % (None → the 4.4 baseline; EU names use
-            the same US baseline per §6.6).
+        bond_yield_y: AAA yield % (None or below 4.4 → the 4.4 baseline; EU
+            names use the same US baseline per §6.6).
         price: Current price (None → N/A — no MoS without a price).
         currency: Reporting currency (informational; the baseline is US
             AAA for all names).
@@ -140,12 +150,22 @@ def compute_graham_pillar(
             detail={**detail, "reason": "no market price available"},
         )
 
-    effective_yield = bond_yield_y if bond_yield_y is not None else YIELD_BASELINE
-    effective_growth = growth_g if growth_g is not None else 0.0
+    effective_yield = max(float(bond_yield_y), YIELD_BASELINE) if bond_yield_y else YIELD_BASELINE
+    growth_input = float(growth_g) if growth_g is not None else 0.0
+    effective_growth = cap_growth(growth_input)
 
     intrinsic_v = graham_intrinsic_value(
-        eps=float(eps), growth_g=float(effective_growth), bond_yield_y=float(effective_yield)
+        eps=float(eps), growth_g=effective_growth, bond_yield_y=effective_yield
     )
+    if intrinsic_v <= 0:
+        return PillarResult(
+            score=None,
+            is_na=True,
+            detail={
+                **detail,
+                "reason": "non-positive intrinsic value (growth too negative) — formula undefined",
+            },
+        )
     mos = margin_of_safety(intrinsic_v=intrinsic_v, price=float(price))
     score = round(mos_to_score(mos), 2)
 
@@ -155,10 +175,11 @@ def compute_graham_pillar(
             "price": float(price),
             "mos": round(mos, 4),
             "eps": float(eps),
-            "growth_g": float(effective_growth),
-            "growth_capped": float(effective_growth) != float(growth_g or 0.0),
-            "bond_yield_y": float(effective_yield),
-            "yield_is_baseline": bond_yield_y is None,
+            "growth_g": effective_growth,
+            "growth_input": growth_input,
+            "growth_capped": effective_growth != growth_input,
+            "bond_yield_y": effective_yield,
+            "yield_is_baseline": effective_yield == YIELD_BASELINE,
         }
     )
     return PillarResult(score=score, detail=detail)

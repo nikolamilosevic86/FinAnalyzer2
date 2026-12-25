@@ -73,6 +73,7 @@ def problem_response(
     detail: str,
     status_code: int,
     headers: dict[str, str] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> JSONResponse:
     """Build a conforming problem+json response.
 
@@ -86,6 +87,7 @@ def problem_response(
         "detail": detail,
         "status": status_code,
         "correlation_id": correlation_id,
+        **(extra or {}),
     }
     return JSONResponse(
         status_code=status_code,
@@ -155,6 +157,7 @@ def install_error_handlers(app: FastAPI) -> None:
             title="Invalid request",
             detail="One or more request parameters are invalid.",
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            extra={"fields": fields},
         )
 
     @app.exception_handler(StarletteHTTPException)
@@ -174,20 +177,9 @@ def install_error_handlers(app: FastAPI) -> None:
             status_code=exc.status_code,
         )
 
-    @app.exception_handler(Exception)
-    async def handle_unhandled(request: Request, exc: Exception) -> JSONResponse:
-        """500: generic user-safe message; the real error goes to the log."""
-        logger.exception("unhandled_exception", path=request.url.path)
-        return problem_response(
-            request,
-            type_slug="internal-error",
-            title="Something went wrong",
-            detail=(
-                "An unexpected error occurred. The correlation ID below helps "
-                "support locate the issue."
-            ),
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        )
+    # Unhandled exceptions are answered by CorrelationIdMiddleware: Starlette runs an
+    # ``Exception`` handler outside every user middleware, where the request's
+    # correlation ID and log context are already gone.
 
 
 class CorrelationIdMiddleware:
@@ -221,7 +213,39 @@ class CorrelationIdMiddleware:
                 message = {**message, "headers": headers}
             await send(message)
 
+        started = False
+
+        async def send_tracking(message: Any) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send_with_header(message)
+
         try:
-            await self.app(scope, receive, send_with_header)
+            await self.app(scope, receive, send_tracking)
+        except Exception:
+            # 500: generic user-safe body; the real error goes to the log with the same ID.
+            logger.exception("unhandled_exception", path=scope.get("path", ""))
+            if started:
+                raise
+            await _internal_error_response(correlation_id)(scope, receive, send_with_header)
         finally:
             structlog.contextvars.unbind_contextvars("correlation_id")
+
+
+def _internal_error_response(correlation_id: str) -> JSONResponse:
+    """The problem+json 500 body (never the exception text)."""
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "type": f"{_ERRORS_BASE}internal-error",
+            "title": "Something went wrong",
+            "detail": (
+                "An unexpected error occurred. The correlation ID below helps "
+                "support locate the issue."
+            ),
+            "status": status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "correlation_id": correlation_id,
+        },
+        media_type="application/problem+json",
+    )

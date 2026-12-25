@@ -225,6 +225,9 @@ v1.1 — gap review: ≥ 70% CI-enforced coverage gate (backend + frontend); dri
 
 ## Phase P3 — ML pillar (wk 7–8)
 
+> **Superseded (2026-12-25, decision 18):** the ML pillar was rebuilt as *features-v2* (monthly point-in-time panels, first-reported SEC facts, point-in-time S&P 500 membership, 12-month embargo, within-month AUC) with a realistic quality gate (mean AUC ≥ 0.53, ≥ 70% of years > 0.5, positive decile spread) replacing AUC ≥ 0.65; the LightGBM challenger was evaluated and dropped. The P3 notes below describe the original v1 delivery. Current method: [ML pipeline](ml-pipeline.md).
+
+
 **Exit criteria:** ML pillar live; validation report (AUC, decile spread) committed.
 
 ### P3.1 `[data]` Feature builder (design §6.1) ✅

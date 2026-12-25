@@ -14,7 +14,10 @@
  * @returns One entry per input; ``null`` until ``window`` observations
  * have accumulated.
  */
-export function smaSeries(values: number[], window: number): Array<number | null> {
+export function smaSeries(
+  values: number[],
+  window: number,
+): Array<number | null> {
   if (window < 1) {
     throw new Error("sma window must be >= 1");
   }

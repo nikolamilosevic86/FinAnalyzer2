@@ -137,12 +137,12 @@ def _forward_return(
     return float(forward) / float(base) - 1
 
 
-def _flatten_scores(scores: Any) -> float:
-    """The composite score from a scalar or pillar-dict row."""
+def _flatten_scores(scores: Any) -> float | None:
+    """The composite score from a scalar or pillar-dict row (None = not scored)."""
     if isinstance(scores, dict):
         composite = scores.get("composite")
-        return float(composite) if composite is not None else 0.0
-    return float(scores)
+        return float(composite) if composite is not None else None
+    return None if scores is None else float(scores)
 
 
 def run_backtest(
@@ -186,6 +186,8 @@ def run_backtest(
         # price — delisted or data gap; never extrapolated).
         returns: dict[str, float] = {}
         for ticker in date_scores:
+            if _flatten_scores(date_scores[ticker]) is None:
+                continue  # an N/A composite is missing data, not the lowest score
             series = prices.get(ticker, {})
             forward = _forward_return(series, rebalance_date=rebalance_date)
             if forward is not None:
@@ -197,7 +199,7 @@ def run_backtest(
         # the honest behavior vs dropping the whole rebalance.
         effective_buckets = min(n_buckets, len(returns))
 
-        scored = sorted(returns, key=lambda ticker: _flatten_scores(date_scores[ticker]))
+        scored = sorted(returns, key=lambda ticker: _flatten_scores(date_scores[ticker]) or 0.0)
         bucket_size = len(scored) // effective_buckets
         buckets: list[Bucket] = []
         for bucket_index in range(effective_buckets):
@@ -218,17 +220,20 @@ def run_backtest(
 
         # ICs: composite + every pillar present in the score rows.
         forward_list = [returns[t] for t in scored]
-        composite_scores = [_flatten_scores(date_scores[t]) for t in scored]
+        composite_scores = [_flatten_scores(date_scores[t]) or 0.0 for t in scored]
         ic = information_coefficient(composite_scores, forward_list)
         pillar_ic: dict[str, float] = {}
         first_row = next(iter(date_scores.values()))
         if isinstance(first_row, dict):
             for pillar in first_row:
-                pillar_scores = [
-                    float(date_scores[t][pillar]) if date_scores[t][pillar] is not None else 0.0
-                    for t in scored
-                ]
-                pillar_value = information_coefficient(pillar_scores, forward_list)
+                # Each pillar's IC uses only the names that have that pillar (N/A ≠ 0).
+                present = [t for t in scored if date_scores[t].get(pillar) is not None]
+                if len(present) < 2:  # noqa: PLR2004 - a rank correlation needs two names
+                    continue
+                pillar_value = information_coefficient(
+                    [float(date_scores[t][pillar]) for t in present],
+                    [returns[t] for t in present],
+                )
                 if pillar_value is not None:
                     pillar_ic[pillar] = pillar_value
 

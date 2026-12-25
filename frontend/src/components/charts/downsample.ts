@@ -33,11 +33,17 @@ export function lttbDownsample<T extends Point>(
   let previousIndex = 0;
   for (let bucket = 1; bucket < target - 1; bucket += 1) {
     const start = Math.floor((bucket - 1) * bucketSize) + 1;
-    const end = Math.min(Math.floor(bucket * bucketSize) + 1, points.length - 1);
+    const end = Math.min(
+      Math.floor(bucket * bucketSize) + 1,
+      points.length - 1,
+    );
 
     // Average point of the NEXT bucket (the third triangle vertex).
     const nextStart = Math.floor(bucket * bucketSize) + 1;
-    const nextEnd = Math.min(Math.floor((bucket + 1) * bucketSize) + 1, points.length);
+    const nextEnd = Math.min(
+      Math.floor((bucket + 1) * bucketSize) + 1,
+      points.length,
+    );
     let avgX = 0;
     let avgY = 0;
     let count = 0;

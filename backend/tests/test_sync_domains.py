@@ -257,3 +257,60 @@ def test_domain_validation_error_is_typed() -> None:
     """DomainValidationError is a distinct typed failure."""
     with pytest.raises(DomainValidationError):
         raise DomainValidationError("bad payload")
+
+
+async def test_malformed_bond_observations_are_skipped_not_fatal(
+    db_session: AsyncSession,
+) -> None:
+    provider = StubBondProvider(
+        [
+            {"date": "2026-12-18", "value": 4.82},
+            {"date": "not-a-date", "value": 4.80},
+            {"date": "2026-12-19", "value": "n/a"},
+            {"value": 4.7},
+            {"date": "2026-12-20", "value": float("nan")},
+        ]
+    )
+
+    result = await sync_bond_yields(db_session, provider, "AAA")
+
+    assert result.succeeded == ["AAA"]
+    rows = (await db_session.execute(select(BondYield))).scalars().all()
+    assert [str(row.date) for row in rows] == ["2026-12-18"]
+
+
+async def test_analyst_sync_stores_a_consensus_label_from_the_distribution(
+    db_session: AsyncSession,
+) -> None:
+    """The company page shows the consensus label; it is derived when the provider has none."""
+    await _seed_companies(db_session, ["AAPL", "HOLDY"])
+    provider = StubAnalystProvider(
+        {
+            "AAPL": {
+                "ticker": "AAPL",
+                "distribution": {
+                    "strong_buy": 12,
+                    "buy": 20,
+                    "hold": 8,
+                    "sell": 1,
+                    "strong_sell": 0,
+                },
+            },
+            "HOLDY": {
+                "ticker": "HOLDY",
+                "distribution": {
+                    "strong_buy": 0,
+                    "buy": 2,
+                    "hold": 10,
+                    "sell": 2,
+                    "strong_sell": 1,
+                },
+            },
+        }
+    )
+
+    await sync_analyst_data(db_session, provider, ["AAPL", "HOLDY"])
+    rows = {r.ticker: r for r in (await db_session.execute(select(AnalystData))).scalars()}
+
+    assert rows["AAPL"].consensus == "buy"
+    assert rows["HOLDY"].consensus == "hold"

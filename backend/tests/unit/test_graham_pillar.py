@@ -100,3 +100,28 @@ def test_inputs_persisted_in_detail() -> None:
     result = compute_graham_pillar(eps=5.0, growth_g=5.0, bond_yield_y=4.4, price=50.0)
     for key in ("intrinsic_v", "price", "mos", "eps", "growth_g", "bond_yield_y"):
         assert key in result.detail
+
+
+def test_a_negative_intrinsic_value_is_na_not_a_perfect_score() -> None:
+    """g < −4.25 makes 8.5 + 2g negative; MoS of a negative V is meaningless."""
+    result = compute_graham_pillar(eps=5.0, growth_g=-5.0, bond_yield_y=5.0, price=100.0)
+
+    assert result.is_na
+    assert result.score is None
+    assert "intrinsic value" in result.detail["reason"]
+
+
+def test_yield_is_floored_at_the_graham_baseline() -> None:
+    """In a low-rate regime V would explode; Y is floored at 4.4% (§6.6)."""
+    low = compute_graham_pillar(eps=5.0, growth_g=0.0, bond_yield_y=1.0, price=50.0)
+
+    assert low.detail["bond_yield_y"] == 4.4
+    assert low.detail["intrinsic_v"] == pytest.approx(5.0 * 8.5)
+
+
+def test_detail_stores_the_capped_growth_actually_used() -> None:
+    result = compute_graham_pillar(eps=5.0, growth_g=40.0, bond_yield_y=4.4, price=50.0)
+
+    assert result.detail["growth_g"] == 15.0
+    assert result.detail["growth_capped"] is True
+    assert result.detail["growth_input"] == 40.0

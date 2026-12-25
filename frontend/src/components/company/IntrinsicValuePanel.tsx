@@ -163,12 +163,7 @@ export function IntrinsicValuePanel({
             )}
             <p className="text-muted flex gap-2 text-xs leading-relaxed">
               <CircleInfo className="mt-0.5 size-3.5 shrink-0" />
-              <span>
-                Limitations: a rule-of-thumb formula on trailing earnings and a
-                capped growth assumption — it ignores balance-sheet strength,
-                competitive position, and future reinvestment needs. One input
-                among several, never a buy/sell threshold.
-              </span>
+              <span>{HELP.intrinsicValueLimitations}</span>
             </p>
           </div>
         )}

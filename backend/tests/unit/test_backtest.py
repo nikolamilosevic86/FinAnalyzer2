@@ -342,3 +342,30 @@ def test_result_carries_rebalance_metadata() -> None:
     assert result.rebalance_date == day
     assert result.n_buckets == 2
     assert result.universe_size == 2
+
+
+def test_unscored_names_are_left_out_not_ranked_as_zero() -> None:
+    """An N/A composite or pillar is missing data, not the worst score."""
+    day = date(2020, 6, 30)
+    forward_day = day + timedelta(days=365)
+    scores_by_date = {
+        day: {
+            "AAA": {"composite": 90.0, "graham": None},
+            "BBB": {"composite": 60.0, "graham": 70.0},
+            "CCC": {"composite": 40.0, "graham": 30.0},
+            "NAN": {"composite": None, "graham": None},
+        }
+    }
+    prices = {
+        t: {day: Decimal("100"), forward_day: Decimal(str(v))}
+        for t, v in (("AAA", 130), ("BBB", 120), ("CCC", 100), ("NAN", 300))
+    }
+
+    (result,) = run_backtest(
+        scores_by_date=scores_by_date, prices=prices, rebalance_dates=[day], n_buckets=3
+    )
+
+    assert result.universe_size == 3
+    assert "NAN" not in result.bottom_bucket.tickers
+    # Graham IC over the two names that have it (BBB 70 > CCC 30, BBB returned more).
+    assert result.pillar_ic["graham"] > 0

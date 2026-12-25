@@ -372,7 +372,7 @@ async def derive_fundamentals(
 
 
 async def derived_fundamentals_job(session: AsyncSession) -> dict[str, Any]:
-    """Derive fundamentals for every active company (Yahoo chart dividends).
+    """Derive fundamentals for the analysis scope (core by default; Yahoo chart dividends).
 
     Args:
         session: Active async database session.
@@ -380,9 +380,9 @@ async def derived_fundamentals_job(session: AsyncSession) -> dict[str, Any]:
     Returns:
         ``{"succeeded": n, "failed": m, "skipped": k}`` ticker counts.
     """
-    tickers = list(
-        (await session.execute(select(Company.ticker).where(Company.active.is_(True)))).scalars()
-    )
+    from app.universe import load_scope, scope_tickers
+
+    tickers = await scope_tickers(session, await load_scope(session))
     result = await derive_fundamentals(
         session,
         tickers,

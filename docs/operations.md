@@ -21,7 +21,7 @@ cp .env.example .env    # optional — add your API keys
 ./start.sh
 ```
 
-`start.sh` starts the whole stack (postgres, api, worker, frontend), waits for each service to become healthy, applies Alembic migrations against the exposed Postgres, and verifies the API and frontend respond. Flags:
+`start.sh` starts the whole stack (postgres, api, worker, frontend), waits for each service to become healthy, and verifies that the API and frontend respond. The api container runs `alembic upgrade head` before serving, so a fresh clone gets its schema without a local venv; when `backend/.venv` exists, `start.sh` also applies migrations from the host. All ports are published on **127.0.0.1 only**: v1 has no auth, and the Postgres credentials are well known. Flags:
 
 | Command | Effect |
 |---|---|
@@ -64,20 +64,27 @@ Secrets only via env — never hardcoded, never logged.
 
 ## 4. Scheduled jobs
 
-The backend runs these jobs internally (APScheduler + Postgres-backed queue):
+The `worker` service (`python -m app.worker`) runs these jobs with APScheduler. The registry is in `app/core/scheduler.py`, and every run is audited in `refresh_log`. Times are cron expressions in the worker's local timezone (UTC in the container). Every job covers the selected analysis scope (core by default).
 
-| Job | Cadence | What it does |
+| Job | Cron | What it does |
 |---|---|---|
-| Universe refresh | Weekly | Rebuild ticker list from EDGAR + index constituents |
-| Price sync | Daily post-close | OHLCV for all tickers + derived indicators |
-| Fundamentals sync | Daily, chunked | yfinance snapshots + EDGAR bulk statements |
-| News sync | Hourly (US) / 4-hourly (EU) | Finnhub / yfinance news, dedup, enqueue scoring |
-| Derived fundamentals | Weekdays 23:20 | P/E, P/B, P/S, market cap, EPS TTM, book value, dividend yield from EDGAR statements + Yahoo chart prices/dividends (`source="derived"`; never overwrites a yfinance snapshot) |
-| Sentiment scoring | Hourly at :10 | FinBERT (+ ABSA when `ABSA_ENABLED`) on unscored news, ≤ 500 items/run; needs the `nlp` extra (`pip install -e ".[nlp]"`, or build the image with `--build-arg INSTALL_NLP=true`) |
-| Analyst & executives sync | Daily/weekly | Ratings, targets, insiders, officers |
-| Scoring run | Daily 02:30 (after the nightly syncs) | All six pillars from stored inputs + composite, risk metrics and Graham valuations; publish run (`app/scoring/job.py`) |
-| Narrative generation | On-demand + nightly top 100 | Rule-based narratives (+ optional NIM batch) |
-| Canary probes | Every 15 min | One lightweight request per provider/domain; opens circuit breakers on repeated failures |
+| `universe_refresh` | Mon 06:00 | Rebuild the ticker list from EDGAR + index constituents (S&P 500 with entry dates, Nasdaq-100, Euro Stoxx 50, DAX) |
+| `price_sync` | Mon–Fri 22:30 | Daily OHLCV + derived indicators |
+| `fx_sync` | Mon–Fri 22:45 | EURUSD, GBPUSD, CHFUSD, SEKUSD daily rates (portfolio base-currency conversion) |
+| `fundamentals_sync` | Mon–Fri 23:00 | Quote-level fundamentals snapshots |
+| `analyst_sync` | Mon–Fri 23:15 | Analyst consensus, distribution and price targets |
+| `derived_fundamentals` | Mon–Fri 23:20 | P/E, P/B, P/S, market cap, EPS TTM, book value, dividend yield from statements + prices/dividends (`source="derived"`; never overwrites a provider snapshot) |
+| `calendar_sync` | Mon–Fri 23:30 | Earnings calendar |
+| `statements_sync` | Mon–Sat 00:00 | Annual statements (EDGAR for US, Yahoo fundamentals-timeseries for Europe and EDGAR gaps) |
+| `ml_scoring` | Daily 02:00 | Retrain the ML model from the stored point-in-time history and write `model_output` (see [ML pipeline](ml-pipeline.md)) |
+| `scoring_run` | Daily 02:30 | All six pillars + composite, risk metrics and Graham valuations; publish the run (`app/scoring/job.py`) |
+| `news_sync_us` | Hourly at :00 | US headlines (Finnhub → Yahoo → yfinance), dedup |
+| `news_sync_eu` | Every 4 h at :00 | European headlines |
+| `sentiment_scoring` | Hourly at :10 | FinBERT (+ ABSA when `ABSA_ENABLED`) on unscored news, ≤ 500 items/run; needs the `nlp` extra (`pip install -e ".[nlp]"`, or build the image with `--build-arg INSTALL_NLP=true`) |
+| `bond_yield_sync` | Fri 07:00 | FRED AAA corporate yield for the Graham pillar (needs `FRED_API_KEY`) |
+| `canary_probe` | Every 15 min | One contract check per provider/domain (yfinance prices, Finnhub news when keyed); results go to `provider_health` (`healthy`, `degraded`, `open` after 3 failures in a row) and `/admin/health` |
+
+Narratives are not a scheduled job: the company page builds them on demand from stored data, and the optional NIM polish is applied only when `NARRATIVE_LLM_ENABLED` is on.
 
 All jobs are idempotent (upsert-based) and safe to re-run. Full job descriptions: [Data sources §9](data-sources.md#9-ingestion-pipeline).
 
@@ -87,10 +94,10 @@ All jobs are idempotent (upsert-based) and safe to re-run. Full job descriptions
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/v1/admin/refresh?scope=universe\|prices\|fundamentals\|news\|analysts\|statements\|scoring\|derived\|sentiment` | Start the scope's job in the background (202; audited in `refresh_log`) |
-| `GET /admin/health` | Provider health, job status, freshness |
-| `GET /admin/providers` | Per-provider/domain status, contract-test results, circuit-breaker state |
-| `POST /admin/providers/{name}/test` | Run the contract test for one provider |
+| `POST /api/v1/admin/refresh?scope=universe\|prices\|fundamentals\|news\|analysts\|statements\|scoring\|derived\|sentiment` | Start the scope's job in the background (202, 409 while the same job runs; audited in `refresh_log`) |
+| `GET /api/v1/admin/health` | Per-domain freshness + provider status from the canary probes (`provider_health`) |
+| `GET /api/v1/admin/providers` | Providers, claimed domains and persisted status |
+| `POST /api/v1/admin/providers/{name}/test` | Run the contract test for one provider |
 
 ### ML model (dashboard "Initialize ML model")
 
@@ -126,7 +133,7 @@ The dashboard shows a freshness banner with per-domain "as of" dates; every data
 
 ## 7. Database migrations
 
-Schema changes ship as Alembic migrations (each with up/down and a comment):
+Schema changes ship as Alembic migrations (each with up/down and a comment). The api container applies them automatically on start; locally:
 
 ```bash
 cd backend
@@ -161,7 +168,7 @@ CI runs all of this on every push: backend (ruff, mypy strict, pytest with ≥ 7
 | Ranking rows show `N/A` scores | Scoring run hasn't published yet, or > 3 pillars missing | Check `GET /api/v1/admin/health`; trigger `POST /api/v1/admin/refresh?scope=scoring` (or the dashboard's Refresh analysis button) |
 | Graham intrinsic value N/A | `FRED_API_KEY` missing | Add the key, restart the api + worker containers |
 | No news for European tickers | Expected without Finnhub (EU routes via yfinance) | Verify worker logs; news sync for EU runs 4-hourly |
-| Provider outage banner | Circuit breaker open after repeated failures | Check `GET /admin/providers`; the chain falls back automatically; `[Retry]` re-fetches |
+| Provider outage banner | Circuit breaker open after repeated failures | Check `GET /api/v1/admin/providers`; the chain falls back automatically; `[Retry]` re-fetches |
 | Containers running old code after rebuild | `podman-compose up` doesn't recreate | `./start.sh --rebuild` (or `podman-compose down && podman-compose -f deploy/podman-compose.yaml up -d`) |
 
 ## 10. Related documents

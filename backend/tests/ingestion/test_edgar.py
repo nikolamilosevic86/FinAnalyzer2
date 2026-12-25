@@ -509,3 +509,20 @@ async def test_first_reported_cover_shares_keep_their_own_date() -> None:
     shares = _fact(rows, "cover_shares", "2025-02-10")
     assert shares["value"] == 50.0
     assert shares["filed_on"].isoformat() == "2025-02-20"
+
+
+async def test_52_53_week_fiscal_years_keep_one_row_each() -> None:
+    """Years ending 2021-01-02, 2022-01-01 and 2022-12-31 are three fiscal years."""
+    rows = await _statements_for(
+        {
+            "NetIncomeLoss": _concept(
+                "USD",
+                _fy_obs("2021-01-02", 100.0, start="2020-01-05", filed="2021-02-20"),
+                _fy_obs("2022-01-01", 200.0, start="2021-01-03", filed="2022-02-20"),
+                _fy_obs("2022-12-31", 300.0, start="2022-01-02", filed="2023-02-20"),
+            )
+        }
+    )
+
+    by_period = {r["period"]: r["values"]["NetIncomeLoss"] for r in rows}
+    assert by_period == {"FY2020": 100.0, "FY2021": 200.0, "FY2022": 300.0}

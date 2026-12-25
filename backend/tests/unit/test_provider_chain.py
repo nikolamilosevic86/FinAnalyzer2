@@ -201,3 +201,15 @@ async def test_no_data_does_not_open_the_circuit_breaker() -> None:
         assert await chain.get_prices("SAP.DE") == {"close": 123.45}
 
     assert chain.health_status("nodata") != "open"
+
+
+async def test_an_outage_is_not_reported_as_no_data_when_a_later_provider_has_none() -> None:
+    """Primary down + fallback 'no data' must stay a retryable outage, not a final answer."""
+    from app.ingestion.base import NoDataError
+
+    chain = ProviderChain([AlwaysFailingProvider(), NoDataProvider()])
+
+    with pytest.raises(ProviderError) as raised:
+        await chain.get_prices("AAPL")
+
+    assert not isinstance(raised.value, NoDataError)

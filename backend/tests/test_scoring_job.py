@@ -150,3 +150,47 @@ async def test_scoring_job_without_data_does_not_publish(db_session: AsyncSessio
 
     assert detail["published"] is False
     assert (await db_session.execute(select(CompositeScore))).first() is None
+
+
+async def test_analyst_revision_history_is_one_snapshot_per_month(
+    db_session: AsyncSession,
+) -> None:
+    """Daily syncs store one row a day; the 3-month trend needs monthly spacing."""
+    from app.db.models import AnalystData
+    from app.scoring.job import _analyst_inputs
+
+    db_session.add(Company(ticker="AAA", name="AAA", currency="USD"))
+    for days_ago in range(0, 100):
+        bullish = 10 if days_ago >= 85 else 20  # the upgrade happened ~3 months ago
+        db_session.add(
+            AnalystData(
+                ticker="AAA",
+                as_of=_TODAY - timedelta(days=days_ago),
+                mean_target=Decimal("100"),
+                analyst_count=30,
+                distribution_json={"strong_buy": 0, "buy": bullish, "hold": 30 - bullish},
+                source="yahoo_quote",
+            )
+        )
+    await db_session.commit()
+
+    inputs = (await _analyst_inputs(db_session, _TODAY - timedelta(days=120)))["AAA"]
+
+    assert len(inputs.distribution_history) == 4  # now, −1, −2, −3 months
+    assert inputs.distribution_history[0]["buy"] == 20
+    assert inputs.distribution_history[3]["buy"] == 10
+
+
+def test_provider_sector_names_are_normalised_to_gics() -> None:
+    """EU names carry Yahoo sectors; banks must still get the Financials metric set."""
+    from app.scoring.job import gics_sector
+
+    assert gics_sector("Financial Services") == "Financials"
+    assert gics_sector("Consumer Cyclical") == "Consumer Discretionary"
+    assert gics_sector("Consumer Defensive") == "Consumer Staples"
+    assert gics_sector("Technology") == "Information Technology"
+    assert gics_sector("Basic Materials") == "Materials"
+    assert gics_sector("Healthcare") == "Health Care"
+    assert gics_sector("Communication Services") == "Communication Services"
+    assert gics_sector("Financials") == "Financials"
+    assert gics_sector(None) is None

@@ -113,7 +113,9 @@ async def _upsert_rows(session: AsyncSession, ticker: str, rows: list[dict[str, 
     """
     if not rows:
         return 0
-    values: list[dict[str, Any]] = []
+    # One bar per date (the last one wins): Yahoo can repeat the latest bar, and a
+    # duplicate would break the multi-row upsert for the whole batch.
+    by_date: dict[date, dict[str, Any]] = {}
     for row in rows:
         try:
             close = _finite(row["close"])
@@ -124,21 +126,22 @@ async def _upsert_rows(session: AsyncSession, ticker: str, rows: list[dict[str, 
                     "price_row_skipped", ticker=ticker, reason="nan close", row=str(row)[:120]
                 )
                 continue
-            values.append(
-                {
-                    "ticker": ticker,
-                    "date": date.fromisoformat(str(row["date"])),
-                    "open": _finite(row["open"]),
-                    "high": _finite(row["high"]),
-                    "low": _finite(row["low"]),
-                    "close": close,
-                    "adj_close": _finite(row["adj_close"]),
-                    "volume": int(row["volume"]),
-                }
-            )
+            day = date.fromisoformat(str(row["date"]))
+            # open/high/low are NOT NULL: a bar that only has a close uses it for all.
+            by_date[day] = {
+                "ticker": ticker,
+                "date": day,
+                "open": _finite(row.get("open")) or close,
+                "high": _finite(row.get("high")) or close,
+                "low": _finite(row.get("low")) or close,
+                "close": close,
+                "adj_close": _finite(row.get("adj_close")) or close,
+                "volume": int(row.get("volume") or 0),
+            }
         except (KeyError, ValueError, ArithmeticError) as exc:
             logger.warning("price_row_skipped", ticker=ticker, row=str(row)[:120], error=str(exc))
             continue
+    values = list(by_date.values())
     if not values:
         return 0
     if session.bind is not None and session.bind.dialect.name == "postgresql":

@@ -275,3 +275,60 @@ def test_company_without_sector_has_no_median_comparison(
     assert pe["value"] == 12.0
     assert pe["sector_median"] is None
     assert pe["reason"]
+
+
+def test_price_meta_works_when_the_latest_bar_is_a_leap_day(
+    client: TestClient, db_session: AsyncSession
+) -> None:
+    """A Feb 29 latest bar must not crash the 52-week band (no Feb 29 a year earlier)."""
+
+    async def seed() -> None:
+        await _seed_companies(db_session)
+        db_session.add(
+            PriceDaily(
+                ticker="AAPL",
+                date=date(2028, 2, 29),
+                open=Decimal("100"),
+                high=Decimal("105"),
+                low=Decimal("99"),
+                close=Decimal("102"),
+                adj_close=Decimal("102"),
+                volume=1,
+            )
+        )
+        await db_session.commit()
+
+    asyncio.run(seed())
+    response = client.get("/api/v1/company/AAPL")
+
+    assert response.status_code == 200
+
+
+def test_a_zero_sector_median_is_still_a_median(
+    client: TestClient, db_session: AsyncSession
+) -> None:
+    """Most tech names pay no dividend: a 0 median is real data, not 'no peer data'."""
+
+    async def seed() -> None:
+        await _seed_companies(db_session)
+        for ticker, value in (("AAPL", 0.01), ("MSFT", 0.0), ("GOOG", 0.0)):
+            db_session.add(
+                FundamentalsSnapshot(
+                    ticker=ticker,
+                    as_of=date.today(),
+                    json_payload={
+                        "dividend_yield": value,
+                        "pe_ratio": -5.0 if ticker != "AAPL" else 10.0,
+                    },
+                    source="yfinance",
+                )
+            )
+        await db_session.commit()
+
+    asyncio.run(seed())
+    grid = {m["metric"]: m for m in client.get("/api/v1/company/AAPL").json()["fundamentals"]}
+
+    assert grid["dividend_yield"]["sector_median"] == 0.0
+    assert grid["dividend_yield"]["delta_pct"] is None  # % of zero is undefined
+    # A negative median would flip the sign of a percentage: reported as N/A.
+    assert grid["pe_ratio"]["delta_pct"] is None

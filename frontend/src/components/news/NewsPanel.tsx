@@ -312,8 +312,8 @@ export function NewsPanel({ ticker }: NewsPanelProps) {
           </div>
 
           {/* sr-only data-table fallback: the chart is role="img" and opaque
-              to assistive tech without it. Rows are clickable for keyboard
-              access to the day filter. */}
+              to assistive tech without it. Each date is a button, so the day
+              filter works from the keyboard. */}
           <table className="sr-only">
             <caption>
               Daily sentiment for {ticker}. {HELP.sentimentChart}
@@ -327,12 +327,17 @@ export function NewsPanel({ ticker }: NewsPanelProps) {
             </thead>
             <tbody>
               {points.map((point) => (
-                <tr
-                  key={point.date}
-                  data-testid={`day-${point.date}`}
-                  onClick={() => toggleDay(point.date)}
-                >
-                  <td>{point.date}</td>
+                <tr key={point.date} data-testid={`day-${point.date}`}>
+                  <td>
+                    <button
+                      type="button"
+                      aria-pressed={selectedDay === point.date}
+                      aria-label={`Show news from ${point.date}`}
+                      onClick={() => toggleDay(point.date)}
+                    >
+                      {point.date}
+                    </button>
+                  </td>
                   <td>{point.mean_sentiment.toFixed(2)}</td>
                   <td>{point.article_count}</td>
                 </tr>

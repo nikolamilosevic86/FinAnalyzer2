@@ -8,6 +8,7 @@ inside the jobs so importing this module never requires credentials.
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -21,6 +22,7 @@ from app.ingestion.finnhub import FinnhubProvider
 from app.ingestion.yahoo_chart import YahooChartProvider
 from app.ingestion.yahoo_news import YahooNewsProvider
 from app.ingestion.yahoo_quote import YahooQuoteProvider
+from app.ingestion.yahoo_statements import YahooStatementsProvider
 from app.ingestion.yfinance import YFinanceProvider
 from app.seeds.universe import seed_universe
 from app.sync.domains import (
@@ -86,7 +88,8 @@ async def _eu_tickers(session: AsyncSession) -> set[str]:
     rows = (
         await session.execute(
             select(Company.ticker).where(
-                (Company.is_eurostoxx50.is_(True)) | (Company.is_dax.is_(True))
+                Company.active.is_(True),
+                (Company.is_eurostoxx50.is_(True)) | (Company.is_dax.is_(True)),
             )
         )
     ).scalars()
@@ -117,24 +120,32 @@ async def fundamentals_sync_job(session: AsyncSession) -> dict[str, Any]:
     return {"succeeded": len(result.succeeded), "failed": len(result.failed)}
 
 
-async def statements_sync_job(session: AsyncSession) -> dict[str, Any]:
-    """Nightly statement sync (EDGAR bulk US, yfinance EU)."""
-    tickers = await _active_tickers(session)
-    sources: list[StatementSource] = [
-        _StatementSourceAdapter(EdgarProvider()),
-        _StatementSourceAdapter(YFinanceProvider()),
+def _statement_sources() -> list[StatementSource]:
+    """EDGAR first, then Yahoo fundamentals-timeseries (Europe and EDGAR gaps).
+
+    yfinance has no statements endpoint (its ``get_statements`` is always "no data"),
+    so it is not a useful fallback here; the refresh pipeline uses the same pair.
+    """
+    return [
+        _StatementSourceAdapter(EdgarProvider(), rank=0),
+        _StatementSourceAdapter(YahooStatementsProvider(), rank=1),
     ]
-    result = await sync_statements(session, sources, tickers)
+
+
+async def statements_sync_job(session: AsyncSession) -> dict[str, Any]:
+    """Nightly statement sync (EDGAR for US names, Yahoo statements for Europe/gaps)."""
+    tickers = await _active_tickers(session)
+    result = await sync_statements(session, _statement_sources(), tickers)
     return {"succeeded": len(result.succeeded), "failed": len(result.failed)}
 
 
 class _StatementSourceAdapter:
-    """Adapts a DataProvider to the StatementSource protocol (rank 0)."""
+    """Adapts a DataProvider to the StatementSource protocol."""
 
-    def __init__(self, provider: Any) -> None:
+    def __init__(self, provider: Any, rank: int = 0) -> None:
         self._provider = provider
         self.name: str = provider.name
-        self.rank = 0
+        self.rank = rank
 
     async def get_statements(self, ticker: str) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = await self._provider.get_statements(ticker)
@@ -217,11 +228,17 @@ async def bond_yield_sync_job(session: AsyncSession) -> dict[str, Any]:
                 from app.ingestion.base import ProviderError
 
                 raise ProviderError(f"fred: HTTP {response.status_code}")
-            observations = response.json().get("observations", [])
+            try:
+                payload = response.json()
+            except ValueError as exc:
+                from app.ingestion.base import ProviderError
+
+                raise ProviderError("fred: invalid JSON") from exc
+            observations = payload.get("observations", []) if isinstance(payload, dict) else []
             return [
-                {"date": obs["date"], "value": obs["value"]}
+                {"date": obs.get("date"), "value": obs.get("value")}
                 for obs in observations
-                if obs.get("value") not in (None, ".", "")
+                if isinstance(obs, dict) and obs.get("value") not in (None, ".", "")
             ]
 
     result = await sync_bond_yields(session, FredProvider(), "AAA")
@@ -272,4 +289,42 @@ async def canary_probe_job(session: AsyncSession) -> dict[str, Any]:
     )
     results = await suite.run()
     failed = suite.failed_providers(results)
+    await record_provider_health(session, results)
     return {"checks": len(results), "failed_providers": failed}
+
+
+# Consecutive failed canaries before a provider/domain is reported "open".
+_CANARY_OPEN_AFTER = 3
+
+
+async def record_provider_health(session: AsyncSession, results: list[Any]) -> None:
+    """Persist canary outcomes per provider/domain in ``provider_health`` (committed).
+
+    A provider/domain passes when every check passed. Statuses: ``healthy`` (last probe
+    passed), ``degraded`` (failing, fewer than 3 in a row), ``open`` (3+ in a row).
+    """
+    from app.db.models import ProviderHealth
+
+    outcome: dict[tuple[str, str], bool] = {}
+    for result in results:
+        key = (result.provider, result.domain)
+        outcome[key] = outcome.get(key, True) and bool(result.passed)
+    now = datetime.now(UTC)
+    for (provider, domain), passed in outcome.items():
+        row = (
+            await session.execute(
+                select(ProviderHealth).where(
+                    ProviderHealth.provider == provider, ProviderHealth.domain == domain
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            row = ProviderHealth(provider=provider, domain=domain, consecutive_failures=0)
+            session.add(row)
+        if passed:
+            row.last_success_at, row.consecutive_failures, row.status = now, 0, "healthy"
+        else:
+            row.last_failure_at = now
+            row.consecutive_failures = (row.consecutive_failures or 0) + 1
+            row.status = "open" if row.consecutive_failures >= _CANARY_OPEN_AFTER else "degraded"
+    await session.commit()

@@ -479,6 +479,11 @@ async def seed_universe(
             # Set directly: a leaver's entry date must be cleared, which _upsert never does.
             existing[ticker].sp500_added = sp500_added.get(ticker)
 
+    # Index flags from the current lists only: a ticker in both (17 DAX members are
+    # also Euro Stoxx 50 members) gets both; a company that left an index loses its flag.
+    memberships: dict[str, set[str]] = {}
+    for row in eu_rows:
+        memberships.setdefault(row["ticker"].upper(), set()).add(str(row.get("index")))
     for row in eu_rows:
         ticker = row["ticker"].upper()
         seen.add(ticker)
@@ -487,21 +492,13 @@ async def seed_universe(
             "currency": row.get("currency", "EUR"),
             "active": True,
             "is_sp500": False,
-            "is_eurostoxx50": row.get("index") == "eurostoxx50",
-            "is_dax": row.get("index") == "dax",
         }
         # A US-listed European name (e.g. ADR) keeps its EDGAR identity.
         if ticker in existing and existing[ticker].cik:
             fields["cik"] = existing[ticker].cik
-        # Index flags are OR-merged: a ticker in both lists (17 DAX members
-        # are also Euro Stoxx 50 members) keeps both flags.
-        prior = existing.get(ticker)
-        if prior is not None:
-            if prior.is_eurostoxx50:
-                fields["is_eurostoxx50"] = True
-            if prior.is_dax:
-                fields["is_dax"] = True
         _upsert(session, existing, ticker=ticker, fields=fields)
+        existing[ticker].is_eurostoxx50 = "eurostoxx50" in memberships[ticker]
+        existing[ticker].is_dax = "dax" in memberships[ticker]
 
     # Delisted tickers: flag inactive, never delete (history must survive).
     delisted = [t for t in existing if t not in seen]

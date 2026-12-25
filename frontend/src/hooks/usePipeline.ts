@@ -35,7 +35,14 @@ const GENERIC_ACTION_ERROR =
   "Couldn't reach the data service. Please try again in a moment.";
 
 /** Query-key prefixes of server state that depends on the scoring run. */
-const RESULT_QUERY_PREFIXES = ["ranking", "company", "ml"] as const;
+const RESULT_QUERY_PREFIXES = [
+  "ranking",
+  "company",
+  "ml",
+  "news",
+  "sentiment-series",
+  "compare",
+] as const;
 
 /** Query-key prefixes refreshed while a run is still downloading data. */
 const RANKING_QUERY_PREFIXES = ["ranking"] as const;

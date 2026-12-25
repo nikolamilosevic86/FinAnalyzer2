@@ -19,6 +19,10 @@ def configure_logging(level: str = "INFO") -> None:
         level: Log level name (``DEBUG``, ``INFO``, ``WARNING``, ``ERROR``).
     """
     logging.basicConfig(format="%(message)s", stream=sys.stdout, level=level)
+    # httpx/httpcore log every request URL at INFO; some free APIs (FRED) take the key
+    # as a query parameter, so request lines would leak it.
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,

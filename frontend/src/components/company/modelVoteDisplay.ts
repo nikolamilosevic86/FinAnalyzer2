@@ -20,7 +20,10 @@ export function hasDisagreement(
   if (probabilities.length < 2) {
     return false;
   }
-  return Math.max(...probabilities) - Math.min(...probabilities) > DISAGREEMENT_THRESHOLD;
+  return (
+    Math.max(...probabilities) - Math.min(...probabilities) >
+    DISAGREEMENT_THRESHOLD
+  );
 }
 
 /** The BUY/HOLD/AVOID label for a probability (design §6.1 bands). */

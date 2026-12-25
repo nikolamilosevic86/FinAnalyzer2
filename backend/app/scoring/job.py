@@ -109,6 +109,27 @@ async def _annual_statements(session: AsyncSession) -> dict[str, dict[str, dict[
     return result
 
 
+_DAYS_PER_MONTH_SLOT = 30
+
+# Yahoo/yfinance sector names → GICS (US names get GICS from the S&P 500 list), so
+# peer groups and sector metric subsets (banks, REITs) line up across sources.
+_GICS_ALIASES: dict[str, str] = {
+    "Financial Services": "Financials",
+    "Consumer Cyclical": "Consumer Discretionary",
+    "Consumer Defensive": "Consumer Staples",
+    "Technology": "Information Technology",
+    "Basic Materials": "Materials",
+    "Healthcare": "Health Care",
+}
+
+
+def gics_sector(sector: str | None) -> str | None:
+    """A provider sector name mapped to its GICS sector name (unchanged if already GICS)."""
+    if sector is None:
+        return None
+    return _GICS_ALIASES.get(sector, sector)
+
+
 async def _analyst_inputs(session: AsyncSession, since: date) -> dict[str, AnalystInputs]:
     rows = await session.execute(
         select(AnalystData)
@@ -116,15 +137,27 @@ async def _analyst_inputs(session: AsyncSession, since: date) -> dict[str, Analy
         .order_by(AnalystData.ticker, AnalystData.as_of.desc())
     )
     result: dict[str, AnalystInputs] = {}
+    # Newest snapshot date per ticker, and the snapshot already taken per month slot.
+    newest: dict[str, date] = {}
+    taken: dict[str, set[int]] = {}
     for row in rows.scalars():
         inputs = result.setdefault(row.ticker, AnalystInputs())
-        if not inputs.distribution_history:
+        if row.ticker not in newest:
+            newest[row.ticker] = row.as_of
             inputs.mean_target = float(row.mean_target) if row.mean_target is not None else None
             inputs.analyst_count = row.analyst_count
-        if isinstance(row.distribution_json, dict):
-            inputs.distribution_history.append(
-                {k: int(v) for k, v in row.distribution_json.items() if isinstance(v, int)}
-            )
+        if not isinstance(row.distribution_json, dict):
+            continue
+        # The revision trend expects newest-first *monthly* snapshots, but the sync
+        # writes one row per day: keep the newest row of each 30-day slot back from
+        # the latest snapshot (slot 3 ≈ three months ago).
+        slot = (newest[row.ticker] - row.as_of).days // _DAYS_PER_MONTH_SLOT
+        if slot in taken.setdefault(row.ticker, set()):
+            continue
+        taken[row.ticker].add(slot)
+        inputs.distribution_history.append(
+            {k: int(v) for k, v in row.distribution_json.items() if isinstance(v, int)}
+        )
     return result
 
 
@@ -232,11 +265,12 @@ async def scoring_run_job(session: AsyncSession) -> dict[str, Any]:
     for company in companies:
         series = prices.get(company.ticker, [])
         snapshot = fundamentals.get(company.ticker, {})
-        sector = company.sector or snapshot.get("sector")
+        raw_sector = company.sector or snapshot.get("sector")
+        sector = gics_sector(raw_sector) if isinstance(raw_sector, str) else None
         universe.append(
             TickerInputs(
                 ticker=company.ticker,
-                sector=sector if isinstance(sector, str) else None,
+                sector=sector,
                 currency=company.currency,
                 fundamentals=snapshot,
                 price=float(series[-1][1]) if series else None,

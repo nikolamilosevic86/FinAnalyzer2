@@ -123,10 +123,7 @@ export function ExecutivesPanel({ ticker }: ExecutivesPanelProps) {
                     />
                   </div>
                 )}
-                <p className="text-muted mt-2 text-xs">
-                  Insider selling has many benign reasons (diversification,
-                  taxes); treat this as context, not a signal.
-                </p>
+                <p className="text-muted mt-2 text-xs">{HELP.insiderCaveat}</p>
               </div>
             )}
           </div>

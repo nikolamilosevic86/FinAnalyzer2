@@ -106,14 +106,28 @@ def _solve(
     params: OptimizerParams,
     allowed: np.ndarray,
     sector_masks: list[tuple[str, np.ndarray]],
+    *,
+    variance_only: bool = False,
 ) -> tuple[np.ndarray, list[str]]:
-    """Maximize μᵀw − (γ/2)wᵀΣw over the allowed names; return weights + bindings."""
+    """Maximize μᵀw − (γ/2)wᵀΣw (or minimize wᵀΣw) over the allowed names.
+
+    Args:
+        variance_only: Minimize portfolio variance alone (the frontier's
+            minimum-volatility point); μ and γ are ignored.
+
+    Returns:
+        Weights and the names of binding constraints.
+    """
     n = params.n_assets
 
     def objective(w: np.ndarray) -> float:
+        if variance_only:
+            return float(w @ cov @ w)
         return float(-(mu @ w) + 0.5 * params.gamma * (w @ cov @ w))
 
     def gradient(w: np.ndarray) -> np.ndarray:
+        if variance_only:
+            return np.asarray(2.0 * (cov @ w))
         grad: np.ndarray = -(mu - params.gamma * (cov @ w))
         return grad
 
@@ -241,6 +255,10 @@ def optimize_portfolio(
         ]
         if not below or int(active.sum()) <= 1:
             break
+        # Never drop so many names that the weight cap can no longer reach Σw = 1;
+        # the small positions are then kept (the caps take precedence over the floor).
+        if (int(active.sum()) - len(below)) * params.max_weight < 1.0 - _TOL:
+            break
         for i in below:
             active[i] = False
             dropped.append(tickers[i])
@@ -292,17 +310,9 @@ def _frontier(
             weights={tickers[i]: float(w[i]) for i in range(params.n_assets)},
         )
 
-    # Min-vol: γ → 0 (pure variance minimization).
-    min_vol_params = OptimizerParams(
-        n_assets=params.n_assets,
-        gamma=1e-6,
-        max_weight=params.max_weight,
-        sector_cap=params.sector_cap,
-        min_weight=params.min_weight,
-        exclude=params.exclude,
-    )
+    # Min-vol: pure variance minimization under the same constraints.
     try:
-        w_min, _ = _solve(mu, cov, min_vol_params, active, sector_masks)
+        w_min, _ = _solve(mu, cov, params, active, sector_masks, variance_only=True)
         w_min = w_min * active
         w_min = w_min / w_min.sum()
         points.append(metrics_for(w_min, "min_vol"))

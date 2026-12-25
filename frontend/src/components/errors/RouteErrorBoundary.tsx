@@ -17,6 +17,8 @@ interface RouteErrorBoundaryProps {
   /** The ticker (or page name) kept visible in the fallback. */
   ticker?: string;
   onRetry?: () => void;
+  /** Navigate back to the dashboard (the app routes on state, not the URL hash). */
+  onBack?: () => void;
   children: ReactNode;
 }
 
@@ -53,7 +55,8 @@ export class RouteErrorBoundary extends Component<
   };
 
   private handleBack = (): void => {
-    window.location.hash = "#/dashboard";
+    this.setState({ hasError: false });
+    this.props.onBack?.();
   };
 
   render(): ReactNode {

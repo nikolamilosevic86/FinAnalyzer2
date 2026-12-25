@@ -288,6 +288,9 @@ async def test_derived_fundamentals_job_runs_for_active_companies(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The job covers active companies only and uses the chart provider for dividends."""
+    from app.universe import save_scope
+
+    await save_scope(db_session, "full")
     await _seed_company(db_session, "AAPL")
     await _seed_company(db_session, "OLD")
     old = await db_session.get(Company, "OLD")
@@ -512,3 +515,21 @@ async def test_derive_ignores_non_positive_quote_values(db_session: AsyncSession
     payload = (await _snapshot(db_session, "NEG")).json_payload
     assert "market_cap" not in payload
     assert "pe_ratio" not in payload
+
+
+async def test_derived_fundamentals_job_covers_only_the_analysis_scope(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Default scope is the core universe; non-index names are skipped nightly."""
+    await _seed_company(db_session, "AAPL")
+    aapl = await db_session.get(Company, "AAPL")
+    assert aapl is not None
+    aapl.is_sp500 = True
+    await _seed_company(db_session, "MICRO")
+    await db_session.commit()
+    stub = StubDividends({})
+    monkeypatch.setattr(derived_fundamentals, "YahooChartProvider", lambda: stub)
+
+    await derived_fundamentals_job(db_session)
+
+    assert stub.calls == ["AAPL"]

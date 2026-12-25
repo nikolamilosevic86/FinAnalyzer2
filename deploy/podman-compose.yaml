@@ -10,8 +10,9 @@ services:
       POSTGRES_PASSWORD: finanalyzer
       POSTGRES_DB: finanalyzer
     # Host port 5433 to avoid clashing with a local Postgres on 5432.
+    # Loopback only: the DB credentials below are well known.
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -35,8 +36,9 @@ services:
       NARRATIVE_LLM_ENABLED: ${NARRATIVE_LLM_ENABLED:-false}
       NIM_API_KEY: ${NIM_API_KEY:-}
     # Host port 8001: 8000 is commonly taken by other local tooling.
+    # Loopback only: v1 has no auth (design decision 3).
     ports:
-      - "8001:8000"
+      - "127.0.0.1:8001:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -56,16 +58,16 @@ services:
       LOG_LEVEL: INFO
       FINNHUB_API_KEY: ${FINNHUB_API_KEY:-}
       FRED_API_KEY: ${FRED_API_KEY:-}
+    # The API container applies migrations on start; wait until it is healthy.
     depends_on:
-      postgres:
+      api:
         condition: service_healthy
-    # Do not fail the whole stack while the worker entry point is unimplemented.
     restart: on-failure
 
   frontend:
     build: ../frontend
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     depends_on:
       - api
 

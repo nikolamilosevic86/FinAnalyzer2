@@ -266,3 +266,60 @@ async def test_indicators_use_only_the_trailing_year_of_a_long_history(
     indicators = result.indicators["AAPL"]
     assert indicators["low_52w"] == Decimal("499")
     assert indicators["high_52w"] == Decimal("501")
+
+
+class _RowsProvider:
+    name = "rows"
+
+    def __init__(self, rows: dict[str, list[dict[str, Any]]]) -> None:
+        self._rows = rows
+
+    async def get_prices(self, ticker: str) -> list[dict[str, Any]]:
+        return self._rows[ticker]
+
+
+def _bar(day: str, close: str, **over: Any) -> dict[str, Any]:
+    bar: dict[str, Any] = {
+        "ticker": "X",
+        "date": day,
+        "open": Decimal(close),
+        "high": Decimal(close),
+        "low": Decimal(close),
+        "close": Decimal(close),
+        "adj_close": Decimal(close),
+        "volume": 1,
+    }
+    bar.update(over)
+    return bar
+
+
+async def test_duplicate_dates_and_missing_ohl_do_not_lose_the_batch(
+    db_session: AsyncSession,
+) -> None:
+    """Yahoo can repeat the last bar and send null open/high/low; neither is fatal."""
+    for ticker in ("AAPL", "MSFT"):
+        db_session.add(Company(ticker=ticker, name=ticker, currency="USD"))
+    await db_session.commit()
+    provider = _RowsProvider(
+        {
+            "AAPL": [_bar("2026-12-17", "100")],
+            "MSFT": [
+                _bar("2026-12-17", "50", open=None, high=None, low=None),
+                _bar("2026-12-18", "51"),
+                _bar("2026-12-18", "52"),
+            ],
+        }
+    )
+
+    result = await sync_prices(db_session, provider, ["AAPL", "MSFT"])
+
+    assert sorted(result.succeeded) == ["AAPL", "MSFT"]
+    rows = (
+        await db_session.execute(
+            select(PriceDaily.date, PriceDaily.close, PriceDaily.open)
+            .where(PriceDaily.ticker == "MSFT")
+            .order_by(PriceDaily.date)
+        )
+    ).all()
+    assert [(str(d), float(c)) for d, c, _ in rows] == [("2026-12-17", 50.0), ("2026-12-18", 52.0)]
+    assert float(rows[0][2]) == 50.0  # missing open falls back to the close

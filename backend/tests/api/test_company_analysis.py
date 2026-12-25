@@ -341,6 +341,8 @@ def test_analysis_short_term_catalysts_from_calendar(
     assert snapshot is not None
     assert snapshot["coverage_count"] == 3
     assert "risk_flag" in snapshot
+    # Net-positive recent news must move the pillar off the neutral 50 placeholder.
+    assert snapshot["pillar_score"] != 50.0
 
 
 def test_analysis_long_term_model_votes(client: TestClient, db_session: AsyncSession) -> None:

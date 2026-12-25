@@ -10,7 +10,7 @@ peer group). Unknown or inactive tickers → 404 with a generic message
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -26,6 +26,7 @@ router = APIRouter(prefix="/api/v1")
 _DB_SESSION = Depends(get_db_session)
 
 # Metrics surfaced in the fundamentals grid (design §4.3 section 2).
+_DAYS_PER_YEAR = 365
 _METRICS = ("pe_ratio", "forward_pe", "pb_ratio", "ps_ratio", "market_cap", "dividend_yield")
 
 
@@ -102,7 +103,7 @@ async def _price_meta(session: AsyncSession, ticker: str) -> PriceMeta:
     if latest is None:
         return PriceMeta(reason="no price data synced yet")
 
-    year_ago = latest.date.replace(year=latest.date.year - 1)
+    year_ago = latest.date - timedelta(days=_DAYS_PER_YEAR)
     band = (
         await session.execute(
             select(func.max(PriceDaily.high), func.min(PriceDaily.low)).where(
@@ -156,7 +157,11 @@ async def _sector_medians(
             value = payload.get(metric)
             if isinstance(value, int | float):
                 buckets.setdefault(metric, []).append(float(value))
-    return {metric: median for metric, values in buckets.items() if (median := _median(values))}
+    return {
+        metric: median
+        for metric, values in buckets.items()
+        if (median := _median(values)) is not None
+    }
 
 
 def _comparisons(
@@ -191,7 +196,8 @@ def _comparisons(
             sector_median = medians[metric]
             if value is not None:
                 delta = value - sector_median
-                delta_pct = delta / sector_median if sector_median != 0 else None
+                # A % of a zero or negative median is undefined or sign-flipped.
+                delta_pct = delta / sector_median if sector_median > 0 else None
 
         comparisons.append(
             MetricComparison(

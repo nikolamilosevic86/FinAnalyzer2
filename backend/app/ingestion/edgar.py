@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import math
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import httpx
@@ -100,6 +100,8 @@ _ANNUAL_SPAN_MAX_DAYS = 380
 # Fiscal years returned per ticker (F-Score needs two; history for trends).
 _MAX_FISCAL_YEARS = 5
 _PERIOD_YEAR_CHARS = 4
+# A fiscal year ending this close after New Year belongs to the previous year.
+_FISCAL_YEAR_END_SLACK_DAYS = 7
 
 
 # ML point-in-time facts (features-v2): field → us-gaap concepts in priority order.
@@ -356,7 +358,7 @@ def _aggregate_statements(
             for obs in unit_observations:
                 if not _is_annual_observation(obs):
                     continue
-                key = (f"FY{obs['end'][:_PERIOD_YEAR_CHARS]}", concept)
+                key = (_fiscal_period(str(obs["end"])), concept)
                 prior = latest.get(key)
                 if prior is None or _recency(obs) > _recency(prior):
                     latest[key] = obs
@@ -375,6 +377,19 @@ def _aggregate_statements(
     if not rows:
         raise NoDataError(f"edgar: no mapped annual statement concepts for {ticker}")
     return rows
+
+
+def _fiscal_period(end: str) -> str:
+    """``FY{year}`` of a fiscal year ending on ``end`` (ISO date).
+
+    52/53-week years can end in the first days of January (e.g. 2022-01-01 closes
+    fiscal 2021); keying on the calendar year of ``end`` would merge two years.
+    """
+    try:
+        day = date.fromisoformat(end) - timedelta(days=_FISCAL_YEAR_END_SLACK_DAYS)
+    except ValueError:
+        return f"FY{end[:_PERIOD_YEAR_CHARS]}"
+    return f"FY{day.year}"
 
 
 def _apply_cover_shares(

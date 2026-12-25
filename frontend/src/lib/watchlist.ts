@@ -22,7 +22,11 @@ export function loadWatchlist(): string[] {
     if (!Array.isArray(parsed)) {
       return [];
     }
-    return [...new Set(parsed.filter((item): item is string => typeof item === "string"))].sort();
+    return [
+      ...new Set(
+        parsed.filter((item): item is string => typeof item === "string"),
+      ),
+    ].sort();
   } catch {
     return [];
   }
@@ -48,7 +52,9 @@ export function addToWatchlist(ticker: string): string[] {
 
 /** Remove one ticker; returns the updated list. */
 export function removeFromWatchlist(ticker: string): string[] {
-  return saveWatchlist(loadWatchlist().filter((item) => item !== ticker.toUpperCase()));
+  return saveWatchlist(
+    loadWatchlist().filter((item) => item !== ticker.toUpperCase()),
+  );
 }
 
 /** Whether the ticker is on the watchlist. */

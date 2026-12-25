@@ -184,3 +184,61 @@ def test_analyst_chain_includes_the_keyless_yahoo_quote_source() -> None:
 
     assert "yahoo_quote" in names
     assert names.index("yahoo_quote") < names.index("yfinance")
+
+
+def test_nightly_statement_sync_falls_back_to_yahoo_statements() -> None:
+    """yfinance has no statements endpoint; Yahoo timeseries covers Europe and EDGAR gaps."""
+    from app.jobs import _statement_sources
+
+    assert [source.name for source in _statement_sources()] == ["edgar", "yahoo_statements"]
+
+
+async def test_canary_results_are_persisted_as_provider_health(
+    db_session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import jobs
+    from app.db.models import ProviderHealth
+    from app.ingestion.contract import ContractResult
+    from sqlalchemy import select
+
+    async def fake_run(self: Any) -> list[ContractResult]:
+        return [
+            ContractResult("yfinance", "prices", "schema", True, "ok"),
+            ContractResult("yfinance", "prices", "freshness", False, "stale"),
+        ]
+
+    monkeypatch.setattr(jobs.ContractSuite, "run", fake_run)
+
+    await jobs.canary_probe_job(db_session)
+    await jobs.canary_probe_job(db_session)
+
+    row = (await db_session.execute(select(ProviderHealth))).scalar_one()
+    assert (row.provider, row.domain) == ("yfinance", "prices")
+    assert row.consecutive_failures == 2
+    assert row.status == "degraded"
+    assert row.last_failure_at is not None
+
+
+async def test_a_job_that_breaks_the_session_is_still_recorded_as_failed(
+    db_session: AsyncSession,
+) -> None:
+    """A failed flush leaves the session needing a rollback; the audit row must still close."""
+    from app.core.scheduler import JobRegistry, run_job
+    from app.db.models import Company
+
+    async def broken(session: AsyncSession) -> dict[str, Any]:
+        session.add(Company(ticker="DUP", name="a", currency="USD"))
+        session.add(Company(ticker="DUP", name="b", currency="USD"))
+        await session.flush()
+        return {}
+
+    registry = JobRegistry()
+    registry.register("broken", broken, cron="0 0 * * *")
+
+    with pytest.raises(Exception) as raised:
+        await run_job(db_session, registry, "broken")
+
+    assert "PendingRollback" not in type(raised.value).__name__
+    row = (await db_session.execute(select(RefreshLog))).scalar_one()
+    assert row.finished_at is not None
+    assert (row.per_pillar_status_json or {}).get("status") == "failed"
